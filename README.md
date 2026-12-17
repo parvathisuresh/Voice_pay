@@ -1,3 +1,4 @@
+
 # VoicePay accessible payment prototype
 
 VoicePay is a local learning prototype for voice-assisted, simulated payments. It does not connect to a bank, real UPI account, or payment network. A payment requires review of the recipient and amount, a verified speaker sample, and the user's PIN.
@@ -74,3 +75,4 @@ The `receive_money` intent is informational only. A receiver's wallet is credite
 - `GET /balance`, `GET /transactions`, `GET /health`
 
 The web interface is served by FastAPI from `static/`. A wallet starts with a simulated balance of ₹5,000. Payments remain simulated. Speaker recognition is a prototype and is not liveness detection; the random phrase is client-side only, and replay/synthetic-voice attacks are not prevented. Device-bound passkeys are not implemented. Production financial use is not supported.
+
