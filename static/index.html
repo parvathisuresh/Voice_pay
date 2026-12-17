@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0A0A0A">
+    <meta name="description" content="VoicePay accessible simulated payment wallet">
+    <title>VoicePay — your voice, your wallet</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="VoicePay navigation">
+        <a class="sidebar-brand" href="/" aria-label="VoicePay home">
+          <svg class="soundwave-logo" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M8 26v12M18 17v30M28 8v48M38 20v24M48 15v34M58 26v12" />
+          </svg>
+          <span class="sidebar-brand-name">VoicePay</span>
+          <span class="sidebar-tagline">Speak <i>•</i> Pay <i>•</i> Empower</span>
+        </a>
+        <nav class="sidebar-nav" aria-label="Wallet navigation">
+          <button class="sidebar-link" type="button" data-screen-target="dashboard" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" /></svg>
+            <span>Home</span>
+          </button>
+          <button class="sidebar-link" type="button" data-screen-target="send-money">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7.4 18-3.8-7.8L2 9.4 21 3Z" /><path d="m9.8 13.2 4.7-4.6" /></svg>
+            <span>Send Money</span>
+          </button>
+          <button class="sidebar-link" type="button" data-screen-target="transaction-history">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2M4 5l2 2" /></svg>
+            <span>History</span>
+          </button>
+          <button class="sidebar-link" type="button" data-screen-target="settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.5 2.2a8 8 0 0 0-1.6.9L5.8 4.2 4 7.3l1.5 1.7a8 8 0 0 0 0 1.9L4 12.7l1.8 3.1 2.1-.9a8 8 0 0 0 1.6.9L10 18h4l.5-2.2a8 8 0 0 0 1.6-.9l2.1.9 1.8-3.1-1.5-1.8a8 8 0 0 0 0-1.8L20 7.3l-1.8-3.1-2.1.9a8 8 0 0 0-1.6-.9L14 2z" /><circle cx="12" cy="10" r="3" /></svg>
+            <span>Settings</span>
+          </button>
+          <button class="sidebar-link" type="button" data-screen-target="help">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 1 1 4.5 1.5c-1.1 1.2-2.1 1.4-2.1 3M12 17.5v.1" /></svg>
+            <span>Help</span>
+          </button>
+        </nav>
+        <div class="accessibility-card">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="5" r="3" /><path d="M5 11h22M16 9v18m0-12-7 8m7-8 7 8m-7-8-6-4m6 4 6-4" /></svg>
+          <strong>Accessible<br>for Everyone</strong>
+          <span aria-hidden="true">♥</span>
+        </div>
+      </aside>
+
+      <div class="app-content">
+        <header class="site-header">
+          <a class="header-brand" href="/" aria-label="VoicePay home">
+            <svg class="soundwave-logo" viewBox="0 0 64 64" aria-hidden="true">
+              <path d="M8 26v12M18 17v30M28 8v48M38 20v24M48 15v34M58 26v12" />
+            </svg>
+            <span>VOICE<span>PAY</span></span>
+          </a>
+          <p class="prototype-tag">SIMULATED WALLET</p>
+          <div class="topbar-greeting">
+            <svg class="soundwave-logo topbar-wave" viewBox="0 0 64 64" aria-hidden="true">
+              <path d="M8 26v12M18 17v30M28 8v48M38 20v24M48 15v34M58 26v12" />
+            </svg>
+            <div>
+              <p id="header-greeting">Welcome to VoicePay</p>
+              <p id="header-subtitle">Your voice journey, made simple.</p>
+            </div>
+          </div>
+          <nav id="primary-nav" class="primary-nav" aria-label="Main navigation">
+            <button type="button" class="nav-link" data-screen-target="welcome">Home</button>
+            <button type="button" class="nav-link" data-screen-target="dashboard">Dashboard</button>
+            <button type="button" class="nav-link" data-screen-target="send-money">Send Money</button>
+            <button type="button" class="nav-link" data-screen-target="transaction-history">History</button>
+            <button type="button" class="nav-link" id="speak-help" data-screen-target="help">Help</button>
+          </nav>
+          <button id="global-voice" class="voice-guide-button" type="button" aria-label="Start Voice Assistance">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" /><path d="M16 9a5 5 0 0 1 0 6m2.5-9a9 9 0 0 1 0 12" /></svg>
+            <span data-voice-label>Start Voice Assistance</span>
+          </button>
+          <span id="voice-indicator" class="voice-status-pill" role="status" aria-live="polite" aria-atomic="true">Idle</span>
+          <button class="profile-button" type="button" data-screen-target="login" aria-label="Sign in to your wallet">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" /><circle cx="16" cy="12" r="5" /><path d="M6.5 27c1.7-5 5-7.5 9.5-7.5s7.8 2.5 9.5 7.5" /></svg>
+          </button>
+        </header>
+
+        <main id="main">
+      <section id="welcome" class="screen welcome-screen" data-screen="welcome" aria-labelledby="welcome-title">
+        <div class="landing-hero">
+          <div class="landing-copy">
+            <p class="eyebrow">VOICE FIRST. PEOPLE ALWAYS.</p>
+            <h1 id="welcome-title">Your Voice.<br>Your Money.<br><span>Your Freedom.</span></h1>
+            <p class="landing-intro">A secure, accessible and intelligent voice-based payment experience designed for everyone.</p>
+            <div class="landing-actions">
+              <button class="button button-primary landing-primary-action" type="button" data-screen-target="register">Get Started <span aria-hidden="true">↗</span></button>
+              <button class="button button-outline landing-secondary-action" type="button" data-screen-target="login">Sign In</button>
+            </div>
+            <div class="landing-voice-tools">
+              <button id="welcome-voice" class="landing-voice-button" type="button" aria-describedby="welcome-voice-help">
+                <svg class="landing-voice-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8" /></svg>
+                <span data-voice-label>Start Voice Assistance</span>
+              </button>
+              <p id="welcome-voice-help" class="muted">Say “Create wallet”, “Sign in”, or “Help”.</p>
+              <div class="landing-voice-utilities">
+                <button id="repeat" type="button">Repeat</button>
+                <button id="cancel-voice" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+          <div class="landing-visual" role="img" aria-label="Monochrome phone and voice waveform representing secure digital payments">
+            <div class="visual-caption"><span class="visual-caption-dot"></span> A more human way to pay</div>
+            <svg viewBox="0 0 640 520" aria-hidden="true">
+              <defs>
+                <linearGradient id="phone-glass" x1="0" x2="1" y1="0" y2="1">
+                  <stop offset="0" stop-color="#292929" />
+                  <stop offset="1" stop-color="#101010" />
+                </linearGradient>
+                <linearGradient id="light-stroke" x1="0" x2="1">
+                  <stop offset="0" stop-color="#737373" stop-opacity=".12" />
+                  <stop offset=".5" stop-color="#e7e7e7" stop-opacity=".78" />
+                  <stop offset="1" stop-color="#737373" stop-opacity=".12" />
+                </linearGradient>
+              </defs>
+              <path class="visual-orbit orbit-one" d="M75 282c0-126 103-229 230-229s230 103 230 229" />
+              <path class="visual-orbit orbit-two" d="M38 282c0-147 120-267 267-267s267 120 267 267" />
+              <g class="visual-wave" transform="translate(78 230)">
+                <path d="M0 24v30M18 10v58M36 0v78M54 15v48M72 25v28" />
+                <path d="M385 24v30m18-44v58m18-68v78m18-63v48m18-38v28" />
+              </g>
+              <g class="visual-phone" transform="translate(230 45) rotate(6 105 205)">
+                <rect class="phone-body" x="0" y="0" width="210" height="410" rx="33" />
+                <rect class="phone-screen" x="12" y="14" width="186" height="382" rx="25" />
+                <rect class="phone-speaker" x="75" y="24" width="60" height="6" rx="3" />
+                <text x="34" y="78">VOICEPAY</text>
+                <text class="phone-label" x="34" y="126">Payment</text>
+                <circle class="phone-avatar" cx="105" cy="199" r="44" />
+                <path class="avatar-line" d="M91 195c0-11 6-18 14-18s14 7 14 18m-38 28c3-14 12-21 24-21s21 7 24 21" />
+                <path class="phone-wave" d="M50 270v12m14-25v38m14-48v58m14-42v27m14-34v41m14-31v20m14-29v38m14-23v9" />
+                <rect class="phone-pay-button" x="36" y="328" width="138" height="42" rx="21" />
+                <path class="phone-check" d="m88 348 10 10 22-24" />
+                <circle class="visual-spark" cx="230" cy="92" r="5" />
+                <circle class="visual-spark" cx="-29" cy="296" r="4" />
+              </g>
+            </svg>
+          </div>
+        </div>
+        <section class="feature-section" aria-label="Why VoicePay">
+          <article class="feature-card feature-card-primary">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32"><rect x="11" y="3" width="10" height="18" rx="5" /><path d="M6 15a10 10 0 0 0 20 0M16 25v5m-6 0h12" /></svg>
+            </span>
+            <p class="feature-kicker">01 / SPEAK</p>
+            <h2>Voice Payments</h2>
+            <p>Make payments through simple voice commands.</p>
+            <span class="feature-rule" aria-hidden="true"></span>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-4.5 11.5-11 14-6.5-2.5-11-7-11-14V7z" /><path d="m11 16 3.5 3.5L21 13" /></svg>
+            </span>
+            <p class="feature-kicker">02 / PROTECT</p>
+            <h2>Secure Authentication</h2>
+            <p>Speaker verification helps protect your transactions.</p>
+            <span class="feature-rule" aria-hidden="true"></span>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32"><circle cx="16" cy="5" r="3" /><path d="M5 12h22M16 9v18m0-12-7 9m7-9 7 9m-7-9-6-4m6 4 6-4" /></svg>
+            </span>
+            <p class="feature-kicker">03 / INCLUDE</p>
+            <h2>Smart Accessibility</h2>
+            <p>Digital payments made easier for visually impaired users.</p>
+            <span class="feature-rule" aria-hidden="true"></span>
+          </article>
+        </section>
+      </section>
+
+      <section id="registration-screen" class="screen auth-screen" data-screen="register" aria-labelledby="register-title" hidden>
+        <button class="back-link" type="button" data-screen-target="welcome">Back to welcome</button>
+        <div class="screen-heading">
+          <p class="eyebrow">YOUR NEW WALLET</p>
+          <h1 id="register-title">Let's get you <span>started.</span></h1>
+          <p class="muted">Tell us who you are. You can speak your details or enter them here.</p>
+        </div>
+        <form id="register-form" class="form-card">
+          <label for="register-name">Your name</label>
+          <input id="register-name" name="name" autocomplete="name" maxlength="100" required>
+          <label for="register-phone">Mobile number</label>
+          <input id="register-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="16" required>
+          <button id="start-register-voice" class="button button-outline full-width" type="button" aria-describedby="register-voice-help">Start voice setup</button>
+          <button class="button button-primary full-width" type="submit">Continue to voice PIN setup</button>
+        </form>
+        <p id="register-voice-help" class="muted helper-copy">Speak your name and mobile number instead. Say “Cancel” at any time.</p>
+      </section>
+
+      <section id="pin-screen" class="screen auth-screen" data-screen="voice-pin" aria-labelledby="pin-title" hidden>
+        <div class="step-badge" aria-hidden="true">01</div>
+        <div class="screen-heading">
+          <p class="eyebrow">VOICE PIN SETUP</p>
+          <h1 id="pin-title">Your PIN stays <span>private.</span></h1>
+          <p id="pin-instructions" class="muted">When you are ready, speak a 4 to 6 digit PIN. VoicePay will not repeat or announce the digits.</p>
+        </div>
+        <div class="form-card pin-card">
+          <div class="privacy-symbol" aria-hidden="true">••••</div>
+          <p class="muted">Your spoken digits are used only to finish this step. Say “Cancel” to stop or “Repeat” to hear the instruction again.</p>
+          <button id="pin-cancel" class="button button-outline full-width" type="button">Cancel</button>
+        </div>
+      </section>
+
+      <section id="login-screen" class="screen auth-screen" data-screen="login" aria-labelledby="login-title" hidden>
+        <button class="back-link" type="button" data-screen-target="welcome">Back to welcome</button>
+        <div class="screen-heading">
+          <p class="eyebrow">WELCOME BACK</p>
+          <h1 id="login-title">Sign in to your <span>wallet.</span></h1>
+          <p class="muted">Enter or speak your mobile number. Next, speak your PIN and verify your speaker.</p>
+        </div>
+        <form id="login-form" class="form-card">
+          <label for="login-phone">Mobile number</label>
+          <input id="login-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="16" required>
+          <button id="start-login-voice" class="button button-outline full-width" type="button">Start voice sign-in</button>
+          <button class="button button-primary full-width" type="submit">Continue to voice PIN</button>
+        </form>
+        <p class="muted helper-copy">Speak your mobile number and PIN instead. Say “Cancel” at any time.</p>
+      </section>
+
+      <section id="speaker-screen" class="screen auth-screen" data-screen="speaker-verification" aria-labelledby="speaker-title" hidden>
+        <div class="screen-heading">
+          <p class="eyebrow">SPEAKER VERIFICATION</p>
+          <h1 id="speaker-title">A voice that is <span>yours.</span></h1>
+          <p id="voice-state" class="muted">Record a short voice sample in a quiet place. Your sample is encrypted on this prototype server.</p>
+        </div>
+        <div class="form-card">
+          <div class="privacy-symbol" aria-hidden="true">〰</div>
+          <p class="muted">Say the phrase VoicePay gives you. Your PIN is never part of this recording. Basic speaker matching is not liveness or synthetic-voice detection.</p>
+          <button id="enroll-voice" class="button button-primary full-width" type="button">Record my voice sample</button>
+          <button class="button button-outline full-width" type="button" data-screen-target="dashboard" data-auth-only>Back to wallet</button>
+          <p id="speaker-status" class="voice-indicator" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section id="dashboard" class="screen app-screen dashboard-page" data-screen="dashboard" aria-labelledby="dashboard-title" hidden>
+        <div class="dashboard-grid">
+          <div class="dashboard-top-row">
+            <section class="dashboard-hero" aria-labelledby="dashboard-title">
+              <div class="dashboard-hero-copy">
+                <h1 id="dashboard-title">Your Money,<br><span>Your Voice.</span></h1>
+                <p>A secure and accessible payment system for everyone.</p>
+                <button class="button button-primary start-payment-button" type="button" data-screen-target="send-money">
+                  Start Payment <span aria-hidden="true">›</span>
+                </button>
+                <div class="dashboard-auth-actions" data-guest-only>
+                  <button class="dashboard-auth-link" type="button" data-screen-target="register">Create a wallet</button>
+                  <button class="dashboard-auth-link" type="button" data-screen-target="login">Sign in</button>
+                </div>
+              </div>
+              <svg class="hero-illustration" viewBox="0 0 420 300" role="img" aria-labelledby="hero-illustration-title">
+                <title id="hero-illustration-title">A woman using a voice-enabled payment app on her phone</title>
+                <path class="illustration-wave" d="M88 98c-20 21-20 47 0 68m18-82c-31 31-31 65 0 96m18-110c-42 41-42 83 0 124" />
+                <path class="illustration-shirt" d="M170 300c8-65 37-102 99-111 58 8 93 47 102 111z" />
+                <path class="illustration-neck" d="M258 202v-36h49v44c-10 15-35 16-49-8z" />
+                <path class="illustration-hair-back" d="M216 131c-11-62 25-107 86-105 58 2 94 46 78 117-6 28-14 56-5 86l-52 27-93-32c17-30 4-57-14-93z" />
+                <path class="illustration-face" d="M253 73c13-23 42-31 66-19 26 13 34 39 27 68l-9 37c-8 29-34 47-61 36-25-10-37-37-34-65z" />
+                <path class="illustration-hair-front" d="M231 127c-12-47 4-92 45-107 31-12 68-2 88 23-25-5-42-5-59 6 8 5 17 7 28 8-20 4-37 3-51 0-5 22-18 37-38 49l3 33-14 20z" />
+                <path class="illustration-hair-lock" d="M333 80c29 19 39 50 31 85-6 26-9 49 2 69l-31 12c12-29 1-52 5-78 3-28-8-50-23-61z" />
+                <path class="illustration-eye" d="M294 119c7 5 13 5 18 1" />
+                <path class="illustration-smile" d="M300 148c8 7 17 7 24-1" />
+                <path class="illustration-ear" d="M345 126c15-7 17 13 5 20" />
+                <path class="illustration-arm" d="M188 300c9-31 22-57 43-73 16-12 30-7 31 6 1 11-11 20-20 30l-20 37z" />
+                <g class="illustration-phone" transform="rotate(-12 224 202)">
+                  <rect x="202" y="169" width="38" height="64" rx="8" />
+                  <path d="M213 177h16" />
+                  <circle cx="221" cy="224" r="2" />
+                </g>
+                <path class="illustration-hand" d="M223 230c-12-7-25-20-29-31-3-7 2-12 8-8l15 12c-4-10-3-17 3-18 7-1 12 16 17 26l-3 22z" />
+                <circle class="illustration-earring" cx="349" cy="161" r="4" />
+              </svg>
+            </section>
+
+            <section class="balance-card" aria-label="Wallet balance">
+              <div class="wallet-card-heading">
+                <span class="wallet-icon" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path d="M7 14.5h31a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4v-22a6 6 0 0 1 6-6h24" /><path d="M5 18.5V12a5 5 0 0 1 5-5h23l6 7.5M31 25h13v9H31a4.5 4.5 0 0 1 0-9Z" /><circle cx="33" cy="29.5" r="1" /></svg>
+                </span>
+                <div class="wallet-card-copy">
+                  <p class="eyebrow">Wallet Balance</p>
+                  <p id="balance" class="balance-amount" aria-live="polite">Sign in</p>
+                </div>
+              </div>
+              <button id="refresh-balance" class="balance-refresh" type="button" aria-label="Refresh wallet balance" title="Refresh wallet balance">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.7 9a7 7 0 0 1 11.6-2.6L20 9M4 15l2.7 2.6A7 7 0 0 0 18.3 15" /></svg>
+              </button>
+              <p class="balance-updated">Last updated: <time id="balance-updated">Sign in for your live balance</time></p>
+              <div class="balance-actions">
+                <button class="button button-primary view-history-button" type="button" data-screen-target="transaction-history">
+                  View History <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <div class="dashboard-bottom-row">
+            <section id="voice-interaction" class="voice-interaction-card" data-state="ready" aria-labelledby="dashboard-voice-title">
+              <div class="voice-wave voice-wave-left" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="voice-wave voice-wave-right" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="microphone-stage">
+                <button id="dashboard-voice" class="microphone-button" type="button" aria-describedby="dashboard-voice-help dashboard-voice-status">
+                  <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="17" y="5" width="14" height="26" rx="7" /><path d="M11 23a13 13 0 0 0 26 0M24 36v8m-8 0h16" /></svg>
+                  <span class="sr-only">Tap to speak</span>
+                </button>
+                <h2 id="dashboard-voice-title">Tap to Speak</h2>
+                <p id="dashboard-voice-help">Say “Send money” or “Check balance”</p>
+                <p id="dashboard-voice-status" class="voice-indicator" role="status" aria-live="polite" aria-atomic="true">Ready to listen. Tap the microphone and say a command.</p>
+              </div>
+              <div class="voice-utilities">
+                <button id="dashboard-repeat" class="voice-utility" type="button">Repeat instruction</button>
+                <button id="dashboard-cancel" class="voice-utility" type="button">Cancel listening</button>
+              </div>
+            </section>
+
+            <section class="quick-actions" aria-label="Quick actions">
+              <button class="quick-action-card" type="button" data-screen-target="send-money">
+                <span class="quick-action-icon send-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m27 5-9 22-5-9-9-4z" /><path d="m13 18 8-8" /></svg></span>
+                <span class="quick-action-copy"><strong>Send Money</strong><span>Transfer easily using voice</span></span>
+                <span class="quick-action-arrow" aria-hidden="true">›</span>
+              </button>
+              <button id="quick-check-balance" class="quick-action-card" type="button">
+                <span class="quick-action-icon balance-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="3" y="7" width="26" height="19" rx="4" /><path d="M3 12h26M8 20h6" /></svg></span>
+                <span class="quick-action-copy"><strong>Check Balance</strong><span>Know your available balance</span></span>
+                <span class="quick-action-arrow" aria-hidden="true">›</span>
+              </button>
+              <button class="quick-action-card" type="button" data-screen-target="transaction-history">
+                <span class="quick-action-icon history-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5 13a11 11 0 1 1-1 7M4 5v8h8" /><path d="M16 9v8l5 3" /></svg></span>
+                <span class="quick-action-copy"><strong>View History</strong><span>See your past transactions</span></span>
+                <span class="quick-action-arrow" aria-hidden="true">›</span>
+              </button>
+            </section>
+          </div>
+
+          <section class="recent-activity" aria-labelledby="recent-activity-title">
+            <div class="recent-activity-heading">
+              <div>
+                <p class="eyebrow">YOUR WALLET</p>
+                <h2 id="recent-activity-title">Recent activity</h2>
+              </div>
+              <button class="text-link" type="button" data-screen-target="transaction-history">View all <span aria-hidden="true">↗</span></button>
+            </div>
+            <div id="recent-transactions" class="recent-transactions" aria-live="polite">
+              <p class="muted">Your recent payments will appear here.</p>
+            </div>
+          </section>
+
+          <div id="dashboard-notice" class="dashboard-notice" role="status" data-kind="info">
+            <span class="notice-check" aria-hidden="true">✓</span>
+            <p id="dashboard-notice-message">Sign in to view your wallet balance or create a wallet to get started.</p>
+            <button id="dismiss-notice" type="button" aria-label="Dismiss notification">×</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="send-money-screen" class="screen app-screen" data-screen="send-money" aria-labelledby="send-title" hidden>
+        <button class="back-link" type="button" data-screen-target="dashboard">Back to wallet</button>
+        <div class="screen-heading"><p class="eyebrow">SEND MONEY · STEP 1</p><h1 id="send-title">Set your <span>amount.</span></h1><p class="muted">Choose an amount first, then select a saved recipient. You will review every detail before confirming.</p></div>
+        <section class="form-card">
+          <label for="amount">Amount in rupees</label>
+          <input id="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputmode="decimal" placeholder="0.00" required>
+          <button id="continue-to-recipient" class="button button-primary full-width" type="button" data-screen-target="recipient-selection">Continue to recipient</button>
+        </section>
+        <section class="form-card recipient-form-card">
+          <h2>Add a recipient</h2>
+          <form id="beneficiary-form" class="stack">
+            <label for="beneficiary-name">Recipient name</label><input id="beneficiary-name" name="name" maxlength="100" required>
+            <label for="beneficiary-upi">Demo UPI ID</label><input id="beneficiary-upi" name="upi_id" autocomplete="off" placeholder="name@bank" required>
+            <button id="voice-beneficiary" class="button button-outline full-width" type="button">Dictate recipient details</button>
+            <button class="button button-outline full-width" type="submit">Save recipient</button>
+          </form>
+        </section>
+      </section>
+
+      <section id="recipient-selection-screen" class="screen app-screen" data-screen="recipient-selection" aria-labelledby="recipient-selection-title" hidden>
+        <button class="back-link" type="button" data-screen-target="send-money">Back to amount</button>
+        <div class="screen-heading"><p class="eyebrow">RECIPIENT SELECTION · STEP 2</p><h1 id="recipient-selection-title">Who are we <span>paying?</span></h1><p class="muted">Choose one of your saved recipients. You will confirm the name and amount on the next screen.</p></div>
+        <section class="form-card">
+          <label for="recipient">Saved recipient</label>
+          <select id="recipient" required><option value="">Choose a saved recipient</option></select>
+          <button id="review-payment" class="button button-primary full-width" type="button">Review payment</button>
+        </section>
+      </section>
+
+      <section id="confirmation-screen" class="screen app-screen" data-screen="payment-confirmation" aria-labelledby="confirmation-title" hidden>
+        <button class="back-link" type="button" data-screen-target="send-money">Back to payment details</button>
+        <div class="screen-heading"><p class="eyebrow">RECIPIENT CONFIRMATION · STEP 2</p><h1 id="confirmation-title">Check the <span>details.</span></h1><p class="muted">No payment happens until you confirm the recipient and amount, speak your PIN, verify your voice, and submit.</p></div>
+        <div id="payment-review" class="review-card">
+          <h2>Please check these details carefully</h2>
+          <p>Recipient: <strong id="review-recipient"></strong></p><p>Amount: <strong id="review-amount"></strong></p>
+          <button id="confirm-payment" class="button button-primary full-width" type="button">I confirm the recipient and amount</button>
+        </div>
+        <div id="payment-auth" class="form-card auth-step" hidden>
+          <p id="payment-auth-help" class="muted">After confirming, speak your PIN privately. Then complete speaker verification.</p>
+          <button id="payment-pin-start" class="button button-outline full-width" type="button">Speak my PIN</button>
+          <button id="verify-payment-voice" class="button button-outline full-width" type="button" disabled>Verify my speaker</button>
+          <p id="verification-state" class="muted" aria-live="polite"></p>
+          <button id="pay-now" class="button button-primary full-width" type="button" disabled>Make simulated payment</button>
+        </div>
+      </section>
+
+      <section id="success-screen" class="screen app-screen" data-screen="payment-success" aria-labelledby="success-title" hidden>
+        <div class="success-mark" aria-hidden="true">✓</div>
+        <p class="eyebrow">PAYMENT COMPLETE</p>
+        <h1 id="success-title">All <span>done.</span></h1>
+        <p id="success-summary" class="success-text" role="status" aria-live="polite"></p>
+        <button class="button button-primary" type="button" data-screen-target="dashboard">Back to wallet</button>
+        <button class="button button-outline" type="button" data-screen-target="transaction-history">View activity</button>
+      </section>
+
+      <section id="history-screen" class="screen app-screen" data-screen="transaction-history" aria-labelledby="history-title" hidden>
+        <button class="back-link" type="button" data-screen-target="dashboard">Back to wallet</button>
+        <div class="section-heading"><div><p class="eyebrow">YOUR ACTIVITY</p><h1 id="history-title">Transaction <span>history.</span></h1></div><button id="refresh-history" class="button button-outline" type="button">Refresh history</button></div>
+        <div id="history" class="history-list" aria-live="polite"></div>
+      </section>
+
+      <section id="settings-screen" class="screen app-screen" data-screen="settings" aria-labelledby="settings-title" hidden>
+        <button class="back-link" type="button" data-screen-target="dashboard">Back to wallet</button>
+        <div class="screen-heading"><p class="eyebrow">YOUR PREFERENCES</p><h1 id="settings-title">Settings & <span>privacy.</span></h1></div>
+        <div class="form-card settings-card">
+          <h2>Voice and privacy</h2>
+          <p class="muted">Voice PINs are processed by your browser's speech recognition provider and are not spoken back or saved as audio by VoicePay. Speaker matching is experimental and does not detect synthetic voices.</p>
+          <p class="muted">Device-bound passkeys are not implemented. Do not connect this demo to real payment services.</p>
+          <button type="button" data-screen-target="speaker-verification" data-auth-only class="button button-outline full-width">Manage speaker profile</button>
+          <button id="sign-out" class="button button-primary full-width" type="button">Sign out</button>
+        </div>
+      </section>
+
+      <section id="help-screen" class="screen app-screen help-screen" data-screen="help" aria-labelledby="help-title" hidden>
+        <button class="back-link" type="button" data-screen-target="welcome">Back</button>
+        <div class="screen-heading"><p class="eyebrow">VOICEPAY HELP</p><h1 id="help-title">Your voice journey, <span>made simple.</span></h1><p class="muted">VoicePay is a simulated wallet. It never sends real money.</p></div>
+        <div class="form-card help-card">
+          <h2>Use Voice Assistance</h2>
+          <p class="muted">Choose Start Voice Assistance and say “Create wallet” or “Sign in.” In your wallet, say “Send money,” “Check balance,” “Transaction history,” or “Help.” Say “Cancel” at any voice prompt to stop.</p>
+          <p class="muted">To make a payment, select a saved recipient, review the amount, speak your PIN privately, verify your speaker, and confirm the simulated payment. VoicePay never reads your PIN aloud.</p>
+          <button id="read-help" class="button button-primary" type="button">Read these instructions aloud</button>
+          <button class="button button-outline" type="button" data-screen-target="welcome">Return to welcome</button>
+        </div>
+      </section>
+        </main>
+
+        <div id="status" class="status-message" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="error" class="error-message" role="alert" aria-live="assertive" aria-atomic="true"></div>
+        <footer><p>VoicePay is a learning prototype. It does not connect to banks, UPI, or real payment networks.</p><p>Voice recognition depends on browser and microphone support. Say “Cancel” to stop a voice interaction.</p></footer>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+.venv/
+backend/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+env
+voicepay.db
+voicepay.db-shm
+voicepay.db-wal
+voice_data/
+pretrained_models/
