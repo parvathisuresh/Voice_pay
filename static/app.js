@@ -18,6 +18,7 @@ const elements = {
   successSummary: document.querySelector("#success-summary"),
   recipient: document.querySelector("#recipient"),
   amount: document.querySelector("#amount"),
+  paymentRequestList: document.querySelector("#payment-request-list"),
   paymentReview: document.querySelector("#payment-review"),
   paymentAuth: document.querySelector("#payment-auth"),
   verificationState: document.querySelector("#verification-state"),
@@ -30,6 +31,7 @@ const state = {
   userId: null,
   sessionToken: null,
   name: "",
+  phone: "",
   voiceRegistered: false,
   voiceToken: null,
   activeRecognition: null,
@@ -38,7 +40,6 @@ const state = {
   speechResolve: null,
   repeatRequested: false,
   activeScreen: "welcome",
-  pendingPin: null,
   pendingAuth: null,
   voiceStatus: "idle",
   speechVoiceWaited: false,
@@ -47,11 +48,15 @@ const state = {
   idempotencyKey: null,
   latestIncoming: null,
   lastIncomingSeenId: null,
+  transactions: [],
+  paymentRequests: [],
+  paymentRequestId: null,
 };
 
 const authenticatedScreens = new Set([
   "dashboard",
   "send-money",
+  "receive-money",
   "recipient-selection",
   "payment-confirmation",
   "payment-success",
@@ -61,6 +66,7 @@ const authenticatedScreens = new Set([
 ]);
 
 let statusTimer;
+const KEEP_VOICE_ASSISTANCE_ACTIVE = Symbol("keepVoiceAssistanceActive");
 
 function updateVoiceAssistanceButtons() {
   const active = Boolean(state.voiceFlow);
@@ -69,6 +75,53 @@ function updateVoiceAssistanceButtons() {
     if (label) label.textContent = active ? "Cancel Voice Assistance" : "Start Voice Assistance";
     button.setAttribute("aria-label", active ? "Cancel Voice Assistance" : "Start Voice Assistance");
     button.setAttribute("aria-pressed", String(active));
+  }
+}
+
+async function loadPaymentRequests() {
+  const result = await request("/payment-requests");
+  state.paymentRequests = result.payment_requests;
+  renderPaymentRequests(elements.paymentRequestList, state.paymentRequests);
+}
+
+function renderPaymentRequests(container, paymentRequests) {
+  container.replaceChildren();
+  if (paymentRequests.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "There are no simulated payment requests yet.";
+    container.append(empty);
+    return;
+  }
+
+  for (const paymentRequest of paymentRequests) {
+    const card = document.createElement("article");
+    card.className = "payment-request-card";
+    const heading = document.createElement("h3");
+    heading.textContent = paymentRequest.role === "incoming"
+      ? `${paymentRequest.requester_name} (${paymentRequest.requester_phone}) requested money`
+      : `You requested money from ${paymentRequest.payer_name} (${paymentRequest.payer_phone})`;
+    const details = document.createElement("p");
+    details.textContent = `${formatRupees(paymentRequest.amount)} · Request ${paymentRequest.id}`;
+    const status = document.createElement("p");
+    status.className = "muted";
+    status.textContent = `${paymentRequest.status.toLowerCase()} · ${new Date(paymentRequest.created_at).toLocaleString()}`;
+    card.append(heading, details, status);
+    if (paymentRequest.role === "incoming" && paymentRequest.status === "PENDING") {
+      const payButton = document.createElement("button");
+      payButton.className = "button button-primary";
+      payButton.type = "button";
+      payButton.dataset.payRequestId = String(paymentRequest.id);
+      payButton.textContent = `Pay request from ${paymentRequest.requester_name}`;
+      card.append(payButton);
+    }
+    if (paymentRequest.transaction_id) {
+      const transaction = document.createElement("p");
+      transaction.className = "muted";
+      transaction.textContent = `Completed in transaction ${paymentRequest.transaction_id}.`;
+      card.append(transaction);
+    }
+    container.append(card);
   }
 }
 
@@ -97,7 +150,7 @@ function speechTextForPronunciation(message) {
   return message.replace(/\bParvathi Suresh\b/gi, "Par-vah-thee Soo-resh");
 }
 
-function speak(message) {
+function speak(message, rate = 0.96) {
   state.lastInstruction = message;
   if (!("speechSynthesis" in window) || !window.SpeechSynthesisUtterance) {
     return Promise.resolve(false);
@@ -133,7 +186,7 @@ function speak(message) {
       const selectedVoice = selectSpeechVoice(voices);
       const utterance = new SpeechSynthesisUtterance(speechTextForPronunciation(message));
       utterance.lang = selectedVoice?.lang || "en-IN";
-      utterance.rate = 0.96;
+      utterance.rate = rate;
       utterance.pitch = 1;
       utterance.voice = selectedVoice;
       utterance.onend = () => finish(true);
@@ -264,7 +317,7 @@ function showScreen(name, focus = true) {
     const noticeMessage = document.querySelector("#dashboard-notice-message");
     const isSignedIn = Boolean(state.userId);
     voiceHelp.textContent = isSignedIn
-      ? "Say “Send money” or “Check balance”"
+      ? "Say “Send money”, “Receive money”, or “Check balance”"
       : "Say “Create wallet”, “Sign in”, or “Help” to get started";
     if (!isSignedIn) {
       elements.dashboardNotice.dataset.kind = "info";
@@ -285,6 +338,135 @@ function showScreen(name, focus = true) {
     }
   }
   return target;
+}
+
+function getVoiceNavigationTarget(transcript) {
+  const words = transcript.toLowerCase().replace(/-/g, " ").trim().replace(/^please\s+/, "");
+  if (/^(go back|back|previous screen)( please)?$/.test(words)) return "back";
+  if (/^(help|read help|instructions)( please)?$/.test(words)) return "help";
+  if (/^(?:(?:go to|open|show)\s+)?(dashboard|home|wallet)( please)?$/.test(words)) {
+    return "dashboard";
+  }
+  if (/^(?:(?:go to|open|show)\s+)?send (money|payment)(?:\s+(?:to|for)\s+.+)?$/.test(words)) {
+    return "send-money";
+  }
+  if (/^(?:(?:go to|open|show)\s+)?receive (money|payment)( please)?$/.test(words)) {
+    return "receive-money";
+  }
+  if (/^(?:(?:go to|open|show)\s+)?settings( please)?$/.test(words)) return "settings";
+  if (/^(?:(?:go to|open|show)\s+)?(view history|transaction history|payment history|history)( please)?$/.test(words)) {
+    return "transaction-history";
+  }
+  return null;
+}
+
+function voiceBackTarget() {
+  if (state.activeScreen === "speaker-verification" && state.voiceFlow?.kind === "payment") {
+    return "send-money";
+  }
+  if (state.activeScreen === "voice-pin") {
+    return state.voiceFlow?.kind === "register"
+      ? "register"
+      : state.voiceFlow?.kind === "login"
+        ? "login"
+        : state.voiceFlow?.kind === "payment"
+          ? "send-money"
+          : "welcome";
+  }
+  return {
+    welcome: null,
+    register: "welcome",
+    login: "welcome",
+    "speaker-verification": "dashboard",
+    dashboard: null,
+    "send-money": "dashboard",
+    "receive-money": "dashboard",
+    "recipient-selection": "send-money",
+    "payment-confirmation": "send-money",
+    "payment-success": "dashboard",
+    "transaction-history": "dashboard",
+    settings: "dashboard",
+    help: state.userId ? "dashboard" : "welcome",
+  }[state.activeScreen] || null;
+}
+
+async function announceScreenInstructions(screen, transactions = null) {
+  const instructions = {
+    welcome: "Welcome to VoicePay, a simulated wallet. Say Create wallet, Sign in, or Help.",
+    register: "Wallet registration is open. Say Start voice setup to provide your name and mobile number, or use the labelled form. Say Go back to return to welcome.",
+    login: "Sign in is open. Say Start voice sign in to provide your phone number, PIN, and speaker verification, or use the labelled form.",
+    dashboard: `Your wallet dashboard is open. Your balance is ${elements.balance.textContent}. Say Send money, Receive money, View history, or Help.`,
+    "send-money": "Send money is open. Say a saved recipient's full name or their registered phone number. Then say the amount in rupees. VoicePay will read the details back and ask you to confirm before any simulated payment.",
+    "receive-money": `Receive money is open. Your registered name is ${state.name}. Say Request money to create a request, or say View history to review transactions. You can also use the labelled form.`,
+    "transaction-history": transactions?.length
+      ? `Transaction history. ${transactions.slice(0, 5).map((item) =>
+        `${item.transaction_type === "incoming" ? "Received from" : "Sent to"} ${
+          item.transaction_type === "incoming" ? item.sender_name : item.receiver_name
+        }, ${formatRupees(item.amount)}, status ${item.status}.`,
+      ).join(" ")}`
+      : "Transaction history is open. There are no simulated payments yet.",
+    settings: "Settings and privacy is open. Say Go back to return to your wallet, or Help for guidance.",
+    help: "VoicePay is a simulated-payment prototype and never sends real money. Say Go to dashboard, Send money, Receive money, View history, or Go back. Say Repeat to hear the current instruction again and Cancel to stop a voice interaction. Payments require spoken confirmation, your private PIN, and speaker verification.",
+  };
+  await announceAndWait(instructions[screen] || "This section is open. Say Help or Go back.");
+}
+
+async function navigateByVoice(
+  target,
+  { startSendFlow = false, transcript = "" } = {},
+) {
+  if (target === "back") target = voiceBackTarget();
+  if (!target) {
+    await announceAndWait("You are already at the first screen. Say Help for voice commands.");
+    return KEEP_VOICE_ASSISTANCE_ACTIVE;
+  }
+
+  if (state.voiceFlow && state.voiceFlow.kind !== "command") {
+    cancelVoiceInteraction(false);
+  }
+  if (
+    (state.activeScreen === "payment-confirmation" || state.activeScreen === "recipient-selection") &&
+    target !== state.activeScreen
+  ) {
+    resetPaymentFlow();
+  }
+
+  const screen = showScreen(target);
+  if (!screen) return KEEP_VOICE_ASSISTANCE_ACTIVE;
+
+  let transactions = null;
+  if (target === "dashboard" && state.userId) {
+    await Promise.all([loadBalance(), loadHistory()]);
+  } else if (target === "send-money" || target === "recipient-selection") {
+    await loadBeneficiaries();
+  } else if (target === "receive-money") {
+    await loadPaymentRequests();
+  } else if (target === "transaction-history") {
+    transactions = await loadHistory();
+  }
+
+  if (target === "send-money" && startSendFlow) {
+    const spokenPayment = transcript.replace(/^go to /i, "").trim();
+    await startVoicePayment(spokenPayment === "send money" ? "" : spokenPayment);
+    return state.voiceFlow?.kind === "command"
+      ? KEEP_VOICE_ASSISTANCE_ACTIVE
+      : undefined;
+  }
+  await announceScreenInstructions(target, transactions);
+  return KEEP_VOICE_ASSISTANCE_ACTIVE;
+}
+
+async function handleVoiceNavigationCommand(transcript) {
+  if (isRepeatCommand(transcript)) {
+    await repeatCurrentInstruction();
+    return KEEP_VOICE_ASSISTANCE_ACTIVE;
+  }
+  const target = getVoiceNavigationTarget(transcript);
+  if (!target) return false;
+  return navigateByVoice(target, {
+    startSendFlow: target === "send-money",
+    transcript,
+  });
 }
 
 for (const control of document.querySelectorAll("[data-screen-target]")) {
@@ -309,18 +491,24 @@ for (const control of document.querySelectorAll("[data-screen-target]")) {
     if (target === "transaction-history") {
       loadHistory().catch((error) => showError(error.message));
     }
+    if (target === "help") {
+      void announceScreenInstructions("help");
+    }
+    if (target === "receive-money") {
+      loadPaymentRequests().catch((error) => showError(error.message));
+    }
     if (target === "send-money" || target === "recipient-selection") {
       loadBeneficiaries().catch((error) => showError(error.message));
     }
   });
 }
 
-async function announceAndWait(message) {
+async function announceAndWait(message, rate = 0.96) {
   window.clearTimeout(statusTimer);
   elements.error.textContent = "";
   elements.status.textContent = message;
   setVoiceStatus(message);
-  const spoke = await speak(message);
+  const spoke = await speak(message, rate);
   if (!spoke) {
     setVoiceStatus(`${message} Speech output is unavailable; use the screen reader or read the on-screen instructions.`);
   }
@@ -354,6 +542,7 @@ function scrollToElement(selector) {
     : "smooth";
   document.querySelector(selector).scrollIntoView({ behavior });
 }
+const API_BASE_URL = "http://127.0.0.1:8000";
 
 async function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -363,10 +552,10 @@ async function request(path, options = {}) {
   options = { ...options, headers };
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(`${API_BASE_URL}${path}`, options);
   } catch {
     throw new Error(
-      `Cannot reach the VoicePay backend at ${window.location.origin}. ` +
+      `Cannot reach the VoicePay backend at ${API_BASE_URL}. ` +
       "Start the FastAPI server and try again. No account data was submitted.",
     );
   }
@@ -434,6 +623,7 @@ async function setUser(session) {
   state.userId = session.user_id;
   state.sessionToken = session.session_token;
   state.name = session.name;
+  state.phone = session.phone || "";
   state.voiceRegistered = Boolean(session.voice_registered);
   state.voiceToken = null;
   state.latestIncoming = null;
@@ -449,11 +639,18 @@ async function setUser(session) {
   elements.voiceState.textContent = state.voiceRegistered
     ? "Your speaker sample is saved. Verify your voice separately for every payment."
     : "Record a short sample in a quiet place. Voice verification and your PIN are required for every payment.";
+  document.querySelector("#receive-account-name").textContent = state.name;
+  document.querySelector("#receive-account-phone").textContent = state.phone;
   for (const control of document.querySelectorAll("[data-auth-only]")) control.hidden = false;
   resetPaymentFlow();
   showScreen("dashboard");
   setVoiceStatus("Ready to listen. Tap the microphone and say a command.", false, "ready");
-  await Promise.all([loadBalance(), loadBeneficiaries(), loadHistory()]);
+  await Promise.all([
+    loadBalance(),
+    loadBeneficiaries(),
+    loadHistory(),
+    loadPaymentRequests(),
+  ]);
   await announceIncomingPayment();
 }
 
@@ -485,11 +682,35 @@ async function loadBalance() {
 async function loadBeneficiaries() {
   const result = await request("/beneficiaries");
   const currentId = elements.recipient.value;
+  const selected = elements.recipient.selectedOptions[0];
+  const directRecipient = selected?.value.startsWith("account-")
+    ? {
+      value: selected.value,
+      name: selected.dataset.name,
+      phone: selected.dataset.phone,
+      recipientUserId: selected.dataset.recipientUserId,
+    }
+    : null;
   elements.recipient.replaceChildren(new Option("Choose a saved recipient", ""));
   for (const person of result.beneficiaries) {
     const option = new Option(`${person.name} — ${person.upi_id}`, String(person.id));
     option.dataset.name = person.name;
     option.dataset.recipientUserId = String(person.recipient_user_id);
+    elements.recipient.add(option);
+  }
+  if (
+    directRecipient &&
+    ![...elements.recipient.options].some(
+      (option) => option.dataset.recipientUserId === directRecipient.recipientUserId,
+    )
+  ) {
+    const option = new Option(
+      `${directRecipient.name} — ${directRecipient.phone}`,
+      directRecipient.value,
+    );
+    option.dataset.name = directRecipient.name;
+    option.dataset.phone = directRecipient.phone;
+    option.dataset.recipientUserId = directRecipient.recipientUserId;
     elements.recipient.add(option);
   }
   if ([...elements.recipient.options].some((option) => option.value === currentId)) {
@@ -499,8 +720,8 @@ async function loadBeneficiaries() {
 
 function resetPaymentFlow() {
   state.voiceToken = null;
-  state.pendingPin = null;
   state.pendingConfirmationToken = null;
+  state.paymentRequestId = null;
   state.confirmedPayment = false;
   state.idempotencyKey = null;
   elements.paymentReview.hidden = true;
@@ -512,11 +733,13 @@ function resetPaymentFlow() {
 
 async function loadHistory() {
   const result = await request("/transactions");
+  state.transactions = result.transactions;
   state.latestIncoming = result.transactions.find(
     (item) => item.transaction_type === "incoming" && item.status === "SUCCESS",
   ) || null;
   renderTransactions(elements.history, result.transactions, "No simulated payments yet.");
   renderTransactions(elements.recentTransactions, result.transactions.slice(0, 3), "No recent payments yet.");
+  return result.transactions;
 }
 
 async function announceIncomingPayment() {
@@ -741,7 +964,7 @@ function retryInstruction(prompt, error) {
     return "Sorry, I couldn't understand your command. Please say Create wallet, Sign in, Help, or Cancel.";
   }
   if (/\bpay\b|\bbalance\b|\bhistory\b/i.test(prompt)) {
-    return "Sorry, I couldn't understand your command. Please say pay followed by a saved recipient, balance, history, help, or sign out. You can say cancel to stop.";
+    return "Sorry, I couldn't understand your command. Please say send money, receive money, request money, pay a request, balance, history, help, or sign out. You can say cancel to stop.";
   }
   const question = prompt.replace(/[.!?]+$/g, "");
   return `Sorry, I couldn't understand that. ${question}. Please say your answer again.`;
@@ -839,6 +1062,7 @@ async function listenForSpeech(prompt) {
     if (result.transcript) {
       setVoiceStatus("Speech received. Processing your answer.");
       await announceAndWait("Your answer has been received.");
+      state.lastInstruction = nextPrompt;
       return result.transcript;
     }
     if (result.repeat) {
@@ -870,6 +1094,12 @@ async function listenOnce(onTranscript, prompt) {
       setVoiceStatus("Processing your voice command.", false, "processing");
       const handled = await onTranscript(transcript);
       if (state.voiceFlow !== commandFlow) return;
+      if (handled === KEEP_VOICE_ASSISTANCE_ACTIVE) {
+        nextPrompt = state.userId
+          ? "Say Go to dashboard, Send money, Receive money, Request money, Pay a request, Check balance, View history, Settings, Help, Repeat, or Cancel."
+          : "Say Create wallet, Sign in, Help, Repeat, or Cancel.";
+        continue;
+      }
       if (handled !== false) {
         setVoiceStatus("Command recognized.", false, "recognized");
         return;
@@ -916,6 +1146,15 @@ async function askSpeech(prompt) {
       throw new Error("Voice interaction was cancelled.");
     }
     if (isRepeatCommand(transcript)) continue;
+    if (/\bhelp\b/.test(transcript)) {
+      await announceScreenInstructions("help");
+      continue;
+    }
+    const navigationTarget = getVoiceNavigationTarget(transcript);
+    if (navigationTarget) {
+      await navigateByVoice(navigationTarget);
+      throw new Error("Voice interaction was cancelled.");
+    }
     return transcript;
   }
 }
@@ -929,12 +1168,11 @@ async function confirmSpokenValue(prompt) {
   }
 }
 
-function cancelVoiceInteraction() {
+function cancelVoiceInteraction(announceCancellation = true) {
   const wasPaymentFlow = state.voiceFlow?.kind === "payment";
   const cancelledKind = state.voiceFlow?.kind;
   const recognition = state.activeRecognition;
   state.voiceFlow = null;
-  state.pendingPin = null;
   state.pendingAuth = null;
   if (recognition) {
     state.activeRecognition = null;
@@ -957,8 +1195,10 @@ function cancelVoiceInteraction() {
         : "welcome";
     showScreen(returnScreen, false);
   }
-  setVoiceStatus("Voice interaction cancelled. VoicePay cleared any in-progress PIN.");
-  announce("Voice interaction cancelled.");
+  if (announceCancellation) {
+    setVoiceStatus("Voice interaction cancelled. VoicePay cleared any in-progress PIN.");
+    announce("Voice interaction cancelled.");
+  }
 }
 
 async function repeatCurrentInstruction() {
@@ -1027,6 +1267,18 @@ async function capturePin(kind) {
       await announceAndWait("Please speak only your 4 to 6 digit PIN now. Say cancel to stop.");
       continue;
     }
+    if (/\bhelp\b/.test(transcript)) {
+      await announceAndWait(
+        "Your PIN must be 4 to 6 digits. Speak it privately. VoicePay will not repeat or record it. " +
+        "Say Repeat to hear the instruction again or Cancel to stop.",
+      );
+      continue;
+    }
+    const navigationTarget = getVoiceNavigationTarget(transcript);
+    if (navigationTarget) {
+      await navigateByVoice(navigationTarget);
+      throw new Error("Voice interaction was cancelled.");
+    }
     const pin = pinDigitsFromSpeech(transcript);
     if (pin) return pin;
     await announceAndWait("I could not recognize that PIN. Please repeat only your 4 to 6 digit PIN, or say cancel to stop.");
@@ -1055,10 +1307,58 @@ async function captureVoiceChallenge() {
     throw new Error("Speaker verification needs speech recognition. Try a current version of Chrome or Edge.");
   }
 
+  await ensureMicrophoneAvailable(state.voiceFlow);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const challenge = createVoiceChallenge();
-    await ensureMicrophoneAvailable(state.voiceFlow);
-    await announceAndWait(`For speaker verification, please say these two words: ${challenge}. Say cancel to stop.`);
+    let speakSlowly = false;
+    let readyToRecord = false;
+
+    while (!readyToRecord) {
+      await announceAndWait(
+        `For speaker verification, the two words are: ${challenge}. ` +
+        "Your PIN is private and is not part of this recording. Repeat only these two words after I announce that recording has started. " +
+        "Say Repeat, Speak slowly, Help, or Ready to record. Say Cancel to stop.",
+        speakSlowly ? 0.68 : 0.88,
+      );
+      const command = (await listenForSpeech(
+        "Say Repeat, Speak slowly, Help, or Ready to record.",
+      )).toLowerCase().trim();
+
+      if (isCancelCommand(command)) {
+        cancelVoiceInteraction();
+        throw new Error("Voice interaction was cancelled.");
+      }
+      if (isRepeatCommand(command) || /\bsay it again\b|\bspeak again\b/.test(command)) {
+        continue;
+      }
+      if (/\bspeak slowly\b|\bslow down\b|\bmore slowly\b/.test(command)) {
+        speakSlowly = true;
+        await announceAndWait("I will speak more slowly.");
+        continue;
+      }
+      if (/\bhelp\b/.test(command)) {
+        await announceAndWait(
+          "I will say two words. You can ask me to repeat them or speak slowly as often as you need. " +
+          "When ready, say Ready to record. I will then announce the recording and you should repeat only the two words. Your PIN is never recorded.",
+        );
+        continue;
+      }
+      if (getVoiceNavigationTarget(command)) {
+        await navigateByVoice(getVoiceNavigationTarget(command));
+        throw new Error("Voice interaction was cancelled.");
+      }
+      if (/^(ready|ready to record|start recording|begin recording|record now|go ahead)$/.test(command)) {
+        readyToRecord = true;
+        continue;
+      }
+      await announceAndWait(
+        "I did not recognize that command. Say Repeat, Speak slowly, Help, or Ready to record.",
+      );
+    }
+
+    await announceAndWait(
+      `Recording starts now. Repeat only the two words: ${challenge}. Do not say your PIN.`,
+    );
 
     const recording = captureWav(5);
     const recognition = recognizeOnce(
@@ -1087,8 +1387,11 @@ async function captureVoiceChallenge() {
       cancelVoiceInteraction();
       throw new Error("Voice interaction was cancelled.");
     }
+    await announceAndWait("Recording has finished.");
     if (spoken === challenge) return audio;
-    await announceAndWait("I could not recognize those words. Please repeat only the two words I say next, or say cancel.");
+    await announceAndWait(
+      "I could not recognize the two words. I will provide a new phrase. You can ask me to repeat it or speak slowly before recording.",
+    );
   }
   throw new Error("Speaker verification could not recognize the spoken challenge. Please try again.");
 }
@@ -1125,6 +1428,64 @@ async function captureConfirmedPhone(kind) {
   }
 }
 
+async function enrollVoiceProfile() {
+  if (!state.userId) {
+    showError("Sign in before recording your speaker profile.");
+    return false;
+  }
+
+  const paymentFlow = state.voiceFlow?.kind === "payment" ? state.voiceFlow : null;
+  const enrollmentFlow = paymentFlow || {
+    kind: "enrollment",
+    step: "challenge",
+    microphoneReady: Boolean(state.voiceFlow?.microphoneReady),
+  };
+  state.voiceFlow = enrollmentFlow;
+  showScreen("speaker-verification");
+
+  try {
+    await announceAndWait(
+      "Speaker profile setup is starting. I will say two words. " +
+      "Your PIN is private and will not be recorded.",
+    );
+    const audio = await captureVoiceChallenge();
+    const form = new FormData();
+    form.append("audio", audio, "voice-profile.wav");
+    const result = await request("/register-voice", { method: "POST", body: form });
+    state.voiceRegistered = true;
+    elements.voiceState.textContent =
+      "Your speaker sample is saved. Verify your voice separately for every payment.";
+    if (elements.speakerStatus) elements.speakerStatus.textContent = result.message;
+
+    if (paymentFlow) {
+      state.voiceFlow = paymentFlow;
+      await announceAndWait("Speaker profile saved successfully. Now speak your PIN for this payment.");
+      await beginPaymentAuthentication(paymentFlow);
+    } else {
+      state.voiceFlow = null;
+      showScreen("dashboard");
+      await announceAndWait(
+        "Your speaker profile was registered successfully. Your wallet is ready. " +
+        "Say Send money, Receive money, View history, or Help.",
+      );
+    }
+    return true;
+  } catch (error) {
+    if (state.voiceFlow === enrollmentFlow) {
+      state.voiceFlow = paymentFlow;
+    }
+    if (error.message !== "Voice interaction was cancelled.") {
+      showScreen("speaker-verification", false);
+      const failureMessage =
+        `Speaker registration was unsuccessful. Your wallet is still available. ${error.message} ` +
+        "You can retry with the Record my voice sample button.";
+      elements.voiceState.textContent = failureMessage;
+      showError(failureMessage);
+    }
+    return false;
+  }
+}
+
 async function completeAuth(kind, details, existingFlow = null) {
   const flow = existingFlow || {
     kind,
@@ -1134,28 +1495,43 @@ async function completeAuth(kind, details, existingFlow = null) {
   };
   state.voiceFlow = flow;
   state.pendingAuth = { kind, ...details };
+  let pin = "";
   try {
-    const pin = await capturePin(kind);
-    state.pendingPin = pin;
+    pin = await capturePin(kind);
     if (kind === "register") {
       const result = await request("/register", jsonOptions({
         name: details.name,
         phone: details.phone,
         pin,
       }));
-      state.voiceFlow = null;
-      state.pendingPin = null;
+      pin = "";
       state.pendingAuth = null;
       elements.registerForm.reset();
       await setUser({
         user_id: result.user_id,
         name: result.name,
+        phone: result.phone,
         balance: result.balance,
         voice_registered: result.voice_registered,
         session_token: result.session_token,
       });
       showScreen("speaker-verification");
-      await announceAndWait("Your demo wallet has been created. Next, set up your speaker profile using the Record my voice sample button. The sample does not include your PIN.");
+      if (flow.microphoneReady) {
+        await announceAndWait(
+          "Your demo wallet was created successfully. I will now set up your speaker profile automatically. " +
+          "Your PIN was not recorded.",
+        );
+        const enrolled = await enrollVoiceProfile();
+        if (enrolled && flow.returnToCommand) {
+          state.voiceFlow = flow.returnToCommand;
+        }
+      } else {
+        state.voiceFlow = null;
+        await announceAndWait(
+          "Your demo wallet was created successfully. Activate Record my voice sample when you are ready. " +
+          "Your PIN is not part of that recording.",
+        );
+      }
       return;
     }
 
@@ -1166,8 +1542,8 @@ async function completeAuth(kind, details, existingFlow = null) {
     form.append("pin", pin);
     form.append("audio", speakerAudio, "speaker-verification.wav");
     const session = await request("/login", { method: "POST", body: form });
+    pin = "";
     state.voiceFlow = null;
-    state.pendingPin = null;
     state.pendingAuth = null;
     elements.loginForm.reset();
     await setUser(session);
@@ -1175,8 +1551,9 @@ async function completeAuth(kind, details, existingFlow = null) {
       ? `Welcome back, ${session.name}. Your speaker profile was enrolled for this existing wallet. Future sign-ins will verify your speaker.`
       : `Welcome back, ${session.name}. Your simulated wallet is ready.`;
     await announceAndWait(message);
+    if (flow.returnToCommand) state.voiceFlow = flow.returnToCommand;
   } catch (error) {
-    state.pendingPin = null;
+    pin = "";
     state.pendingAuth = null;
     if (error.message !== "Voice interaction was cancelled.") {
       state.voiceFlow = null;
@@ -1188,7 +1565,9 @@ async function completeAuth(kind, details, existingFlow = null) {
 
 async function startAuthConversation(kind) {
   const microphoneReady = Boolean(state.voiceFlow?.microphoneReady);
+  const returnToCommand = state.voiceFlow?.kind === "command" ? state.voiceFlow : null;
   const flow = { kind, step: "starting", microphoneReady, answers: {} };
+  if (returnToCommand) flow.returnToCommand = returnToCommand;
   state.voiceFlow = flow;
   try {
     showScreen(kind === "register" ? "register" : "login");
@@ -1348,14 +1727,244 @@ async function findExactRecipient(spokenName) {
   return exact.length === 1 ? exact[0] : null;
 }
 
+async function findVoiceRecipient(spokenRecipient) {
+  const phone = phoneDigitsFromSpeech(spokenRecipient);
+  if (/^\d{7,15}$/.test(phone)) {
+    const result = await request(`/match-recipient?phone=${encodeURIComponent(phone)}`);
+    return result.matches[0] || null;
+  }
+  return findExactRecipient(spokenRecipient);
+}
+
+function selectVoiceRecipient(recipient) {
+  let option = [...elements.recipient.options].find(
+    (item) => item.dataset.recipientUserId === String(recipient.recipient_user_id),
+  );
+  if (!option) {
+    const isBeneficiary = recipient.upi_id != null;
+    option = new Option(
+      `${recipient.name} — ${recipient.phone || recipient.upi_id || ""}`,
+      isBeneficiary ? String(recipient.id) : `account-${recipient.recipient_user_id}`,
+    );
+    elements.recipient.add(option);
+  }
+  option.dataset.name = recipient.name;
+  option.dataset.recipientUserId = String(recipient.recipient_user_id);
+  if (recipient.phone) option.dataset.phone = recipient.phone;
+  elements.recipient.value = option.value;
+  return option;
+}
+
+async function lookupRecipientByPhone() {
+  const phone = document.querySelector("#recipient-phone").value.trim();
+  if (!/^\+?[0-9]{7,15}$/.test(phone)) {
+    showError("Enter a registered phone number with 7 to 15 digits.");
+    document.querySelector("#recipient-phone").focus();
+    return;
+  }
+  try {
+    const result = await request(
+      `/match-recipient?phone=${encodeURIComponent(phone)}`,
+    );
+    const recipient = result.matches[0];
+    if (!recipient) {
+      showError("No registered wallet uses that phone number.");
+      return;
+    }
+    let option = [...elements.recipient.options].find(
+      (item) => Number(item.dataset.recipientUserId) === recipient.recipient_user_id,
+    );
+    if (!option) {
+      option = new Option(
+        `${recipient.name} — ${recipient.phone}`,
+        `account-${recipient.recipient_user_id}`,
+      );
+      elements.recipient.add(option);
+    }
+    option.dataset.name = recipient.name;
+    option.dataset.phone = recipient.phone;
+    option.dataset.recipientUserId = String(recipient.recipient_user_id);
+    elements.recipient.value = option.value;
+    document.querySelector("#recipient-lookup-result").textContent =
+      `Registered recipient: ${recipient.name}, ${recipient.phone}.`;
+    await announceAndWait(
+      `I found ${recipient.name}, registered with phone number ${recipient.phone}.`,
+    );
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+document.querySelector("#lookup-recipient").addEventListener("click", () => {
+  void lookupRecipientByPhone();
+});
+
+async function savePaymentRequest(payerPhone, amount) {
+  const result = await request("/payment-requests", jsonOptions({
+    payer_phone: payerPhone,
+    amount,
+  }));
+  await loadPaymentRequests();
+  const paymentRequest = result.payment_request;
+  await announceAndWait(
+    `Payment request ${paymentRequest.id} for ${formatRupees(paymentRequest.amount)} ` +
+    `has been sent to ${paymentRequest.payer_name}. It is pending.`,
+  );
+  return paymentRequest;
+}
+
+document.querySelector("#payment-request-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const payerPhone = String(form.get("payer_phone")).trim();
+  const amount = String(form.get("amount")).trim();
+  try {
+    await savePaymentRequest(payerPhone, amount);
+    formElement.reset();
+  } catch (error) {
+    showError(error.message);
+  }
+});
+
+document.querySelector("#refresh-payment-requests").addEventListener("click", async () => {
+  try {
+    await loadPaymentRequests();
+    await announceAndWait("Payment requests refreshed.");
+  } catch (error) {
+    showError(error.message);
+  }
+});
+
+async function createPaymentRequestByVoice() {
+  showScreen("receive-money");
+  await loadPaymentRequests();
+  const phoneTranscript = await askSpeech(
+    "Please say the registered mobile number of the person you are requesting money from, one digit at a time.",
+  );
+  const payerPhone = phoneDigitsFromSpeech(phoneTranscript);
+  if (!/^\d{7,15}$/.test(payerPhone)) {
+    await announceAndWait("I could not recognize a valid registered phone number. Please say request money again and retry.");
+    return;
+  }
+  const amountTranscript = await askSpeech(
+    "Please say the amount in rupees that you are requesting.",
+  );
+  const requestedAmount = findSpokenAmount(amountTranscript);
+  if (
+    !requestedAmount ||
+    !/^\d+(?:\.\d{1,2})?$/.test(requestedAmount.value) ||
+    !Number.isFinite(Number(requestedAmount.value)) ||
+    Number(requestedAmount.value) <= 0
+  ) {
+    await announceAndWait("I could not recognize a valid amount. No payment request was created.");
+    return;
+  }
+  const spokenPayerPhone = payerPhone.split("").join(" ");
+  const confirmation = `You are requesting ${formatRupees(requestedAmount.value)} from the phone number ${spokenPayerPhone}. Say yes to create this request, or no to cancel.`;
+  await announceAndWait(confirmation);
+  if (!(await confirmSpokenValue("Please say yes to create the request, or no to cancel."))) {
+    await announceAndWait("Payment request cancelled. No request was created.");
+    return;
+  }
+  await savePaymentRequest(payerPhone, requestedAmount.value);
+}
+
+async function startPaymentRequestPayment(paymentRequest, voiceInitiated = false) {
+  if (
+    paymentRequest.role !== "incoming" ||
+    paymentRequest.status !== "PENDING"
+  ) {
+    showError("This payment request is not available to pay.");
+    return;
+  }
+  resetPaymentFlow();
+  const recipientId = Number(paymentRequest.requester_id);
+  let option = [...elements.recipient.options].find(
+    (item) => Number(item.dataset.recipientUserId) === recipientId,
+  );
+  if (!option) {
+    option = new Option(
+      `${paymentRequest.requester_name} — ${paymentRequest.requester_phone}`,
+      `account-${recipientId}`,
+    );
+    option.dataset.name = paymentRequest.requester_name;
+    option.dataset.phone = paymentRequest.requester_phone;
+    option.dataset.recipientUserId = String(recipientId);
+    elements.recipient.add(option);
+  }
+  elements.recipient.value = option.value;
+  elements.amount.value = String(paymentRequest.amount);
+  state.paymentRequestId = paymentRequest.id;
+  const paymentFlow = voiceInitiated
+    ? {
+      kind: "payment",
+      step: "confirm",
+      microphoneReady: Boolean(state.voiceFlow?.microphoneReady),
+      voiceInitiated: true,
+      answers: { recipient: paymentRequest.requester_name, amount: paymentRequest.amount },
+    }
+    : null;
+  if (paymentFlow && state.voiceFlow?.kind === "command") {
+    paymentFlow.returnToCommand = state.voiceFlow;
+  }
+  if (paymentFlow) state.voiceFlow = paymentFlow;
+  if (await showPaymentReview({ announceReview: !voiceInitiated })) {
+    await announceAndWait(
+      `${paymentRequest.requester_name} requested ${formatRupees(paymentRequest.amount)}. ` +
+      `You are paying this request to ${paymentRequest.requester_name}, phone number ending in ` +
+      `${paymentRequest.requester_phone.slice(-2).split("").join(" ")}. ` +
+      "Your PIN and voice verification are still required.",
+    );
+    if (voiceInitiated) {
+      const answer = await askSpeech(
+        `Say Confirm to pay ${formatRupees(paymentRequest.amount)} to ${paymentRequest.requester_name}, or No to cancel.`,
+      );
+      if (!isYesCommand(answer)) {
+        state.voiceFlow = null;
+        resetPaymentFlow();
+        await announceAndWait("Payment request was not paid. No transfer was made.");
+        return;
+      }
+      if (!(await confirmPendingPayment())) return;
+      if (!state.voiceRegistered) {
+        showScreen("speaker-verification");
+        await announceAndWait(
+          "You confirmed this simulated payment. I will register your speaker profile automatically. Your PIN is not part of that recording.",
+        );
+        await enrollVoiceProfile();
+      } else {
+        await beginPaymentAuthentication(paymentFlow);
+      }
+    }
+  }
+}
+
+elements.paymentRequestList.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-pay-request-id]");
+  if (!button) return;
+  const paymentRequest = state.paymentRequests.find(
+    (item) => item.id === Number(button.dataset.payRequestId),
+  );
+  if (paymentRequest) void startPaymentRequestPayment(paymentRequest);
+});
+
 async function startVoicePayment(transcript = "") {
   const microphoneReady = Boolean(state.voiceFlow?.microphoneReady);
-  const flow = { kind: "payment", step: "recipient", microphoneReady, answers: {} };
+  const returnToCommand = state.voiceFlow?.kind === "command" ? state.voiceFlow : null;
+  const flow = {
+    kind: "payment",
+    step: "recipient",
+    microphoneReady,
+    voiceInitiated: true,
+    answers: {},
+  };
+  if (returnToCommand) flow.returnToCommand = returnToCommand;
   state.voiceFlow = flow;
   try {
     let words = transcript.toLowerCase().replace(/-/g, " ").trim();
     let spokenName = words
-      .replace(/^(please\s+)?(pay|send|transfer)\s+/, "")
+      .replace(/^(please\s+)?(pay|send|transfer)(?:\s+money)?\s+/, "")
       .replace(/\b(to|please)\b/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -1372,18 +1981,26 @@ async function startVoicePayment(transcript = "") {
     let recipient = null;
     while (!recipient) {
       if (!spokenName) {
-        spokenName = (await askSpeech("Who would you like to pay? Please say the saved recipient's full name."))
+        spokenName = (await askSpeech(
+          "Who would you like to pay? Say the saved recipient's full name or their registered phone number, one digit at a time.",
+        ))
           .replace(/[,.!?]+$/g, "")
           .trim();
       }
-      recipient = await findExactRecipient(spokenName);
+      recipient = await findVoiceRecipient(spokenName);
       if (!recipient) {
-        await announceAndWait(`I could not find ${spokenName} as a saved recipient. Please say the full name of a saved recipient, or say cancel.`);
+        await announceAndWait(
+          `I could not find ${spokenName} as a registered recipient. ` +
+          "Please say the full name of a saved recipient or a registered phone number, or say Cancel.",
+        );
         spokenName = "";
       }
     }
-    flow.answers.recipient = { id: recipient.id, name: recipient.name };
-    elements.recipient.value = String(recipient.id);
+    const recipientOption = selectVoiceRecipient(recipient);
+    flow.answers.recipient = { id: recipientOption.value, name: recipient.name };
+    const recipientDetails = recipientOption.dataset.phone
+      ? `${recipient.name}, phone number ending in ${recipientOption.dataset.phone.slice(-2).split("").join(" ")}`
+      : recipient.name;
 
     if (!amount) {
       state.voiceFlow.step = "amount";
@@ -1404,7 +2021,7 @@ async function startVoicePayment(transcript = "") {
     flow.answers.amount = amount.value;
     elements.amount.value = amount.value;
 
-    const confirmation = `You are about to send ${formatRupees(amount.value)} to ${recipient.name}. Say confirm to continue, or cancel to stop.`;
+    const confirmation = `You are about to send ${formatRupees(amount.value)} to ${recipientDetails}. Say confirm to continue, or cancel to stop.`;
     state.voiceFlow.step = "confirm";
     await announceAndWait(confirmation);
     let confirmed = false;
@@ -1423,15 +2040,19 @@ async function startVoicePayment(transcript = "") {
       }
     }
 
-    elements.recipient.value = String(recipient.id);
+    elements.recipient.value = recipientOption.value;
     elements.amount.value = amount.value;
-    await showPaymentReview();
+    await showPaymentReview({ announceReview: false });
     if (!(await confirmPendingPayment())) return;
     elements.paymentAuth.hidden = false;
     state.voiceFlow.step = "pin";
     if (!state.voiceRegistered) {
       showScreen("speaker-verification");
-      await announceAndWait(`You confirmed ${formatRupees(amount.value)} to ${recipient.name}. First record your speaker profile. Your PIN is not part of that recording. Say cancel to stop.`);
+      await announceAndWait(
+        `You confirmed ${formatRupees(amount.value)} to ${recipient.name}. ` +
+        "I will register your speaker profile automatically. Your PIN is not part of that recording.",
+      );
+      await enrollVoiceProfile();
     } else {
       await beginPaymentAuthentication(flow);
     }
@@ -1456,17 +2077,21 @@ async function startVoicePaymentFromIntent(parsed) {
     kind: "payment",
     step: "confirm",
     microphoneReady: Boolean(state.voiceFlow?.microphoneReady),
+    voiceInitiated: true,
     answers: {
       recipient: { id: recipientOption.value, name: parsed.recipient },
       amount: parsed.amount,
       confirmed: false,
     },
   };
+  if (state.voiceFlow?.kind === "command") {
+    flow.returnToCommand = state.voiceFlow;
+  }
   state.voiceFlow = flow;
   state.pendingConfirmationToken = parsed.confirmation_token;
   elements.recipient.value = recipientOption.value;
   elements.amount.value = String(parsed.amount);
-  await showPaymentReview({ prepare: false });
+  await showPaymentReview({ prepare: false, announceReview: false });
   await announceAndWait(parsed.message);
   while (state.voiceFlow === flow) {
     const answer = await askSpeech(
@@ -1494,18 +2119,22 @@ async function handleWelcomeCommand(transcript) {
   const words = transcript.toLowerCase().trim();
   if (isCancelCommand(words)) {
     cancelVoiceInteraction();
-  } else if (isRepeatCommand(words)) {
-    await announceAndWait("To create a wallet, say Create wallet. To sign in, say Sign in. VoicePay asks for your details, then asks you to speak your PIN. Say cancel at any time.");
-  } else if (/\bhelp\b/.test(words)) {
-    showScreen("help");
-    await announceAndWait("VoicePay help is open. Say Create wallet or Sign in to begin. Say cancel at any time.");
+  } else if (await handleVoiceNavigationCommand(words) !== false) {
+    return KEEP_VOICE_ASSISTANCE_ACTIVE;
   } else if (/\b(create|register|new)\b.*\b(wallet|account)\b/.test(words) || /\bcreate wallet\b/.test(words)) {
     await startAuthConversation("register");
+    return state.voiceFlow?.kind === "command"
+      ? KEEP_VOICE_ASSISTANCE_ACTIVE
+      : undefined;
   } else if (/\b(sign in|log ?in|login|existing wallet)\b/.test(words)) {
     await startAuthConversation("login");
+    return state.voiceFlow?.kind === "command"
+      ? KEEP_VOICE_ASSISTANCE_ACTIVE
+      : undefined;
   } else if (/\b(register|registration|sign up|create account)\b/.test(words)) {
     showScreen("register");
     await announceAndWait("Wallet registration is ready. Say your name and mobile number using Start voice setup, or complete the labelled fields.");
+    return KEEP_VOICE_ASSISTANCE_ACTIVE;
   } else {
     return false;
   }
@@ -1518,18 +2147,55 @@ async function handlePaymentCommand(transcript) {
     resetPaymentFlow();
     return;
   }
-  if (isRepeatCommand(words)) {
-    await announceAndWait("You can say pay followed by a saved recipient, such as pay Rahul. VoicePay will ask for the amount, confirmation, spoken PIN, and speaker verification. You can also say balance, history, settings, or sign out. Say cancel at any time.");
-    return;
-  }
-  if (/\bhelp\b/.test(words)) {
-    showScreen("help");
-    await announceAndWait("VoicePay help is open. Use Start Voice Assistance to say Send money, Check balance, Transaction history, Settings, or Sign out. Say cancel at any time.");
-    return;
+  const navigationResult = await handleVoiceNavigationCommand(words);
+  if (navigationResult !== false) {
+    return navigationResult;
   }
   if (words.includes("settings")) {
     showScreen("settings");
     await announceAndWait("Settings and privacy information is shown.");
+    return KEEP_VOICE_ASSISTANCE_ACTIVE;
+  }
+  if (/\b(request|ask)\b.*\b(money|payment)\b/.test(words)) {
+    await createPaymentRequestByVoice();
+    return state.voiceFlow?.kind === "command"
+      ? KEEP_VOICE_ASSISTANCE_ACTIVE
+      : undefined;
+  }
+  if (/\b(pay|accept)\b.*\brequest\b/.test(words)) {
+    await loadPaymentRequests();
+    const pending = state.paymentRequests.filter(
+      (item) => item.role === "incoming" && item.status === "PENDING",
+    );
+    const matching = pending.filter((item) =>
+      words.includes(item.requester_name.toLowerCase()),
+    );
+    const selected = matching.length === 1
+      ? matching[0]
+      : pending.length === 1
+        ? pending[0]
+        : null;
+    if (selected) {
+      await startPaymentRequestPayment(selected, true);
+      return state.voiceFlow?.kind === "command"
+        ? KEEP_VOICE_ASSISTANCE_ACTIVE
+        : undefined;
+    } else {
+      await announceAndWait(
+        pending.length
+          ? "There is more than one pending request. Open Receive Money and choose which request to pay."
+          : "There are no pending payment requests to pay.",
+      );
+      return KEEP_VOICE_ASSISTANCE_ACTIVE;
+    }
+  }
+  if (/\b(receive|show)\b.*\b(money|payment|requests?)\b/.test(words)) {
+    showScreen("receive-money");
+    await loadPaymentRequests();
+    await announceAndWait(
+      `Receive Money is open. Your registered name is ${state.name}, and your registered phone number is ${state.phone}. ` +
+      "You can create a request from a registered phone number or review existing payment requests.",
+    );
     return;
   }
   if (/\b(wallet|home|dashboard)\b/.test(words)) {
@@ -1544,17 +2210,22 @@ async function handlePaymentCommand(transcript) {
     if (parsed.intent === "check_balance") {
       await loadBalance();
       await announceAndWait(`Your simulated wallet balance is ${elements.balance.textContent}.`);
-      return;
+      return KEEP_VOICE_ASSISTANCE_ACTIVE;
     }
     if (parsed.intent === "transaction_history") {
       showScreen("transaction-history");
-      await loadHistory();
-      await announceAndWait("Recent transaction history is shown.");
-      return;
+      const transactions = await loadHistory();
+      await announceScreenInstructions("transaction-history", transactions);
+      return KEEP_VOICE_ASSISTANCE_ACTIVE;
     }
     if (parsed.intent === "receive_money") {
-      await announceAndWait(parsed.message);
-      return;
+      showScreen("receive-money");
+      await loadPaymentRequests();
+      await announceAndWait(
+        `Receive Money is open. Your registered name is ${state.name}, and your registered phone number is ${state.phone}. ` +
+        parsed.message,
+      );
+      return KEEP_VOICE_ASSISTANCE_ACTIVE;
     }
     if (parsed.intent === "send_money") {
       if (parsed.requires_clarification) {
@@ -1562,11 +2233,13 @@ async function handlePaymentCommand(transcript) {
       } else {
         await startVoicePaymentFromIntent(parsed);
       }
-      return;
+      return state.voiceFlow?.kind === "command"
+        ? KEEP_VOICE_ASSISTANCE_ACTIVE
+        : undefined;
     }
     if (parsed.intent === "unclear") {
       await announceAndWait(parsed.message);
-      return;
+      return KEEP_VOICE_ASSISTANCE_ACTIVE;
     }
   }
   if (/\b(sign out|log out|logout)\b/.test(words)) {
@@ -1574,7 +2247,7 @@ async function handlePaymentCommand(transcript) {
     return;
   }
   if (/\b(verify|check)\b.*\b(voice|speaker)\b/.test(words)) {
-    await verifyPaymentVoice();
+    await beginPaymentAuthentication(state.voiceFlow);
     return;
   }
   if (/\b(make|send|pay|confirm)\b.*\b(payment|pay)\b/.test(words)) {
@@ -1619,10 +2292,14 @@ document.querySelector("#sign-out").addEventListener("click", () => {
   state.userId = null;
   state.sessionToken = null;
   state.name = "";
+  state.phone = "";
   state.voiceRegistered = false;
   state.voiceToken = null;
-  state.pendingPin = null;
   state.pendingAuth = null;
+  state.transactions = [];
+  state.latestIncoming = null;
+  state.lastIncomingSeenId = null;
+  state.paymentRequests = [];
   elements.dashboardNotice.hidden = false;
   for (const control of document.querySelectorAll("[data-auth-only]")) control.hidden = true;
   elements.history.replaceChildren();
@@ -1633,11 +2310,6 @@ document.querySelector("#sign-out").addEventListener("click", () => {
   announce("You are signed out.");
 });
 
-document.querySelector("#speak-help").addEventListener("click", () => {
-  showScreen("help");
-  void announceAndWait("VoicePay help is open. Choose Read these instructions aloud for payment guidance. Payments in this prototype are simulated only.");
-});
-
 function toggleVoiceAssistance() {
   if (state.voiceFlow) {
     cancelVoiceInteraction();
@@ -1646,10 +2318,10 @@ function toggleVoiceAssistance() {
   if (state.userId) {
     void listenOnce(
       handlePaymentCommand,
-      "Say pay followed by a recipient, send money, balance, history, settings, wallet, help, or sign out.",
+      "Say Go to dashboard, Send money, Receive money, Request money, Pay a request, Check balance, View history, Settings, Help, Go back, Repeat, or Cancel.",
     );
   } else {
-    void listenOnce(handleWelcomeCommand, "Say Create wallet, Sign in, or Help.");
+    void listenOnce(handleWelcomeCommand, "Say Create wallet, Sign in, Help, Repeat, or Cancel.");
   }
 }
 
@@ -1660,10 +2332,10 @@ document.querySelector("#dashboard-voice").addEventListener("click", () => {
   if (state.userId) {
     void listenOnce(
       handlePaymentCommand,
-      "Say pay followed by a saved recipient, balance, history, help, verify my voice, make simulated payment, or sign out.",
+      "Say Go to dashboard, Send money, Receive money, Request money, Pay a request, Check balance, View history, Help, Go back, Repeat, or Cancel.",
     );
   } else {
-    void listenOnce(handleWelcomeCommand, "Say Create wallet, Sign in, or Help.");
+    void listenOnce(handleWelcomeCommand, "Say Create wallet, Sign in, Help, Repeat, or Cancel.");
   }
 });
 
@@ -1682,7 +2354,7 @@ document.querySelector("#quick-check-balance").addEventListener("click", async (
 
 document.querySelector("#read-help").addEventListener("click", () => {
   void announceAndWait(
-  "VoicePay is a simulated wallet. Use Start Voice Assistance and say Send money, Check balance, Transaction history, or Settings. To make a payment, select a saved recipient, review the amount, speak your PIN privately, verify your speaker, and confirm the simulated payment. VoicePay never reads your PIN aloud. Say cancel at any time.",
+  "VoicePay is a simulated wallet and never sends real money. While Voice Assistance is active, say Go to dashboard, Send money, Receive money, Request money, View history, Go back, Help, Repeat, or Cancel. To send money, say a saved recipient's name or registered phone number and the amount. VoicePay reads the details back and requires your spoken confirmation, PIN, and speaker verification before a simulated payment. For a speaker phrase, say Repeat, Speak slowly, or Help before saying Ready to record. VoicePay never reads or records your PIN.",
   );
 });
 
@@ -1705,26 +2377,7 @@ document.querySelector("#payment-pin-start").addEventListener("click", () => {
 });
 
 document.querySelector("#enroll-voice").addEventListener("click", async () => {
-  if (!state.userId) return;
-  try {
-    await announceAndWait("I will say two words. Repeat only those words so your PIN is not included in the recording.");
-    const audio = await captureVoiceChallenge();
-    const form = new FormData();
-    form.append("audio", audio, "voice-profile.wav");
-    const result = await request("/register-voice", { method: "POST", body: form });
-    state.voiceRegistered = true;
-    elements.voiceState.textContent = "Your speaker sample is saved. Verify your voice separately for every payment.";
-    if (elements.speakerStatus) elements.speakerStatus.textContent = result.message;
-    if (state.voiceFlow?.kind === "payment") {
-      await announceAndWait("Speaker profile saved. Now speak your PIN for this payment.");
-      await beginPaymentAuthentication(state.voiceFlow);
-    } else {
-      showScreen("dashboard");
-      await announceAndWait("Your speaker profile is saved. You can now use voice verification when signing in or making a payment.");
-    }
-  } catch (error) {
-    if (error.message !== "Voice interaction was cancelled.") showError(error.message);
-  }
+  await enrollVoiceProfile();
 });
 
 document.querySelector("#beneficiary-form").addEventListener("submit", async (event) => {
@@ -1755,7 +2408,7 @@ document.querySelector("#voice-beneficiary").addEventListener("click", () => {
 elements.recipient.addEventListener("change", resetPaymentFlow);
 elements.amount.addEventListener("input", resetPaymentFlow);
 
-async function showPaymentReview({ prepare = true } = {}) {
+async function showPaymentReview({ prepare = true, announceReview = true } = {}) {
   const option = elements.recipient.selectedOptions[0];
   const amount = Number(elements.amount.value);
   if (!option?.value) {
@@ -1778,6 +2431,9 @@ async function showPaymentReview({ prepare = true } = {}) {
       const confirmation = await request("/prepare-payment", jsonOptions({
         recipient_user_id: recipientUserId,
         amount: elements.amount.value,
+        ...(state.paymentRequestId
+          ? { payment_request_id: state.paymentRequestId }
+          : {}),
       }));
       state.pendingConfirmationToken = confirmation.confirmation_token;
     } catch (error) {
@@ -1793,9 +2449,10 @@ async function showPaymentReview({ prepare = true } = {}) {
   document.querySelector("#verify-payment-voice").disabled = true;
   showScreen("payment-confirmation");
   state.voiceToken = null;
-  state.pendingPin = null;
   state.confirmedPayment = false;
-  announce(`Please review. Recipient: ${option.dataset.name}. Amount: ${formatRupees(amount)}. Confirm only if both details are correct.`);
+  if (announceReview) {
+    announce(`Please review. Recipient: ${option.dataset.name}. Amount: ${formatRupees(amount)}. Confirm only if both details are correct.`);
+  }
   return true;
 }
 
@@ -1821,15 +2478,35 @@ async function confirmPendingPayment() {
 }
 
 document.querySelector("#confirm-payment").addEventListener("click", async () => {
-  if (!(await confirmPendingPayment())) return;
-  elements.paymentAuth.hidden = false;
-  state.voiceFlow = {
+  const flow = {
     kind: "payment",
     step: "pin",
     microphoneReady: false,
     answers: {},
   };
-  announce("Details confirmed. Activate Speak my PIN, then complete speaker verification. Say cancel to stop.");
+  state.voiceFlow = flow;
+  try {
+    const option = elements.recipient.selectedOptions[0];
+    const amount = formatRupees(elements.amount.value);
+    const confirmation = `You are about to send ${amount} to ${option.dataset.name}. Say yes to confirm these details, or no to cancel.`;
+    await announceAndWait(confirmation);
+    if (!(await confirmSpokenValue("Please say yes to confirm the recipient and amount, or no to cancel."))) {
+      state.voiceFlow = null;
+      resetPaymentFlow();
+      showScreen("send-money", false);
+      await announceAndWait("Payment cancelled. No payment was made.");
+      return;
+    }
+    if (!(await confirmPendingPayment())) {
+      state.voiceFlow = null;
+      return;
+    }
+    elements.paymentAuth.hidden = false;
+    await announceAndWait("Spoken confirmation received. Activate Speak my PIN, then complete speaker verification. Say cancel to stop.");
+  } catch (error) {
+    if (state.voiceFlow === flow) state.voiceFlow = null;
+    if (error.message !== "Voice interaction was cancelled.") showError(error.message);
+  }
 });
 
 async function beginPaymentAuthentication(flow = null) {
@@ -1843,36 +2520,42 @@ async function beginPaymentAuthentication(flow = null) {
     await announceAndWait("Before payment, record your speaker profile. Your PIN is not included in the voice sample. Say cancel to stop.");
     return;
   }
+  let pin = "";
   try {
-    state.pendingPin = await capturePin("payment");
+    pin = await capturePin("payment");
     showScreen("payment-confirmation");
     elements.paymentAuth.hidden = false;
     document.querySelector("#verify-payment-voice").disabled = false;
-    await announceAndWait("PIN received. Now verify your speaker by repeating the two words I say. Your PIN is not included in the recording.");
-    await verifyPaymentVoice();
+    await announceAndWait("PIN received. I will verify it with your speaker check. Repeat the two words I say. Your PIN is not included in that recording.");
+    await verifyPaymentVoice(pin);
+    pin = "";
   } catch (error) {
-    state.pendingPin = null;
+    pin = "";
     if (error.message !== "Voice interaction was cancelled.") {
       showError(error.message);
     }
   }
 }
 
-async function verifyPaymentVoice() {
+async function verifyPaymentVoice(pin) {
   if (!state.voiceRegistered) {
     showError("Record your voice sample before making a payment.");
     return;
   }
-  if (!state.pendingPin) {
+  if (!pin || !/^[0-9]{4,6}$/.test(pin)) {
     showError("Speak your PIN before verifying your speaker for this payment.");
     return;
   }
   const button = document.querySelector("#verify-payment-voice");
   button.disabled = true;
   try {
+    const paymentFlow = state.voiceFlow;
+    const voiceInitiated = Boolean(paymentFlow?.voiceInitiated);
+    const returnToCommand = paymentFlow?.returnToCommand || null;
     const audio = await captureVoiceChallenge();
     const form = new FormData();
     form.append("audio", audio, "payment-verification.wav");
+    form.append("pin", pin);
     const result = await request("/verify-voice", {
       method: "POST",
       body: form,
@@ -1889,7 +2572,16 @@ async function verifyPaymentVoice() {
     elements.verificationState.textContent = "Voice verified. The one-time authorization expires in five minutes.";
     elements.payNow.disabled = false;
     showScreen("payment-confirmation", false);
-    await announceAndWait("Speaker verification succeeded. Say Make simulated payment, or activate the Make simulated payment button.");
+    if (voiceInitiated) {
+      await announceAndWait(
+        "Speaker verification succeeded. Your previously confirmed simulated payment is now being completed.",
+      );
+      await makePayment(returnToCommand);
+    } else {
+      await announceAndWait(
+        "Speaker verification succeeded. Say Make simulated payment, or activate the Make simulated payment button.",
+      );
+    }
   } catch (error) {
     state.voiceToken = null;
     elements.payNow.disabled = true;
@@ -1901,18 +2593,14 @@ async function verifyPaymentVoice() {
 }
 
 document.querySelector("#verify-payment-voice").addEventListener("click", () => {
-  void verifyPaymentVoice();
+  void beginPaymentAuthentication(state.voiceFlow);
 });
 
-async function makePayment() {
-  const pin = state.pendingPin;
+async function makePayment(returnToCommand = null) {
+  returnToCommand = returnToCommand || state.voiceFlow?.returnToCommand || null;
   const amount = elements.amount.value;
-  if (!pin || !/^[0-9]{4,6}$/.test(pin)) {
-    showError("Speak your 4 to 6 digit PIN before continuing.");
-    return;
-  }
   if (!state.voiceToken) {
-    showError("Verify your voice again before making this payment.");
+    showError("Verify your PIN and voice again before making this payment.");
     return;
   }
   if (!state.confirmedPayment || !state.pendingConfirmationToken) {
@@ -1921,33 +2609,36 @@ async function makePayment() {
   }
   state.idempotencyKey = state.idempotencyKey || window.crypto.randomUUID();
   elements.payNow.disabled = true;
+  let paymentSucceeded = false;
   try {
     const result = await request("/pay", jsonOptions({
       amount,
-      pin,
       voice_token: state.voiceToken,
       confirmation_token: state.pendingConfirmationToken,
       idempotency_key: state.idempotencyKey,
     }));
+    paymentSucceeded = true;
     state.voiceToken = null;
     state.voiceFlow = null;
-    state.pendingPin = null;
     elements.balance.textContent = formatRupees(result.remaining_balance);
     updateBalanceTimestamp();
     resetPaymentFlow();
+    state.paymentRequestId = null;
     elements.successSummary.textContent = `${formatRupees(result.amount)} sent to ${result.recipient}. Your new demo balance is ${formatRupees(result.remaining_balance)}.`;
     showScreen("payment-success");
     await announceAndWait(`Simulated payment successful. ${formatRupees(result.amount)} sent to ${result.recipient}. Remaining demo balance: ${formatRupees(result.remaining_balance)}.`);
     try {
-      await loadHistory();
+      await Promise.all([loadHistory(), loadPaymentRequests()]);
     } catch (error) {
       showError(`Payment succeeded, but transaction history could not be refreshed: ${error.message}`);
     }
   } catch (error) {
-    state.pendingPin = null;
     showError(error.message);
   } finally {
     elements.payNow.disabled = !state.voiceToken;
+    if (paymentSucceeded && returnToCommand) {
+      state.voiceFlow = returnToCommand;
+    }
   }
 }
 

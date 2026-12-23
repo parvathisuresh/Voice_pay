@@ -15,11 +15,13 @@ from typing import Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -116,6 +118,7 @@ class VoiceAuthorization(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     consumed_at = Column(DateTime(timezone=True))
+    pin_verified = Column(Boolean, default=False, nullable=False)
 
 
 class AuthAttempt(Base):
@@ -140,10 +143,24 @@ class PendingConfirmation(Base):
     token_hash = Column(String(64), primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     recipient_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    payment_request_id = Column(Integer, ForeignKey("payment_requests.id"))
     amount = Column(Numeric(12, 2), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     confirmed_at = Column(DateTime(timezone=True))
     consumed_at = Column(DateTime(timezone=True))
+
+
+class IncomingPaymentRequest(Base):
+    __tablename__ = "payment_requests"
+
+    id = Column(Integer, primary_key=True)
+    requester_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    payer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    status = Column(String(20), nullable=False, default="PENDING")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    completed_at = Column(DateTime(timezone=True))
+    transaction_id = Column(Integer, ForeignKey("transactions.id"), unique=True)
 
 
 class RegisterRequest(BaseModel):
@@ -181,9 +198,27 @@ class BeneficiaryRequest(BaseModel):
         return value
 
 
+class CreatePaymentRequest(BaseModel):
+    payer_phone: str = Field(min_length=7, max_length=16)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+    @field_validator("payer_phone")
+    @classmethod
+    def validate_payer_phone(cls, value: str) -> str:
+        value = value.strip()
+        if not PHONE_PATTERN.fullmatch(value):
+            raise ValueError("Enter a registered phone number with 7 to 15 digits.")
+        return value
+
+
 class PaymentRequest(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
-    pin: str = Field(min_length=4, max_length=6, pattern=r"^[0-9]+$")
+    pin: Optional[str] = Field(
+        default=None,
+        min_length=4,
+        max_length=6,
+        pattern=r"^[0-9]+$",
+    )
     voice_token: str = Field(min_length=32, max_length=128)
     confirmation_token: str = Field(min_length=32, max_length=128)
     idempotency_key: str = Field(min_length=16, max_length=128)
@@ -192,6 +227,7 @@ class PaymentRequest(BaseModel):
 class PreparePaymentRequest(BaseModel):
     recipient_user_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    payment_request_id: Optional[int] = Field(default=None, gt=0)
 
 
 class ConfirmationRequest(BaseModel):
@@ -231,6 +267,12 @@ async def lifespan(_: FastAPI):
     _ensure_column("transactions", "failure_reason", "VARCHAR(255)")
     _ensure_column("transactions", "idempotency_key", "VARCHAR(128)")
     _ensure_column("beneficiaries", "recipient_user_id", "INTEGER")
+    _ensure_column("pending_confirmations", "payment_request_id", "INTEGER")
+    _ensure_column(
+        "voice_authorizations",
+        "pin_verified",
+        "BOOLEAN NOT NULL DEFAULT FALSE",
+    )
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -292,6 +334,12 @@ app = FastAPI(
     title="VoicePay Prototype API",
     description="Accessible simulated-payment prototype. No real UPI transfers are made.",
     lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^https?://(?:localhost|127\.0\.0\.1)(?::\d+)?$",
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -473,6 +521,7 @@ def _create_pending_confirmation(
     user_id: int,
     recipient_id: int,
     amount: Decimal,
+    payment_request_id: Optional[int] = None,
 ) -> str:
     token = secrets.token_urlsafe(32)
     db.add(
@@ -480,6 +529,7 @@ def _create_pending_confirmation(
             token_hash=_token_digest(token),
             user_id=user_id,
             recipient_id=recipient_id,
+            payment_request_id=payment_request_id,
             amount=amount.quantize(Decimal("0.01")),
             expires_at=datetime.now(timezone.utc) + CONFIRMATION_TOKEN_LIFETIME,
         )
@@ -499,13 +549,20 @@ def _prepare_payment(
     sender: User,
     recipient_id: int,
     amount: Decimal,
+    payment_request_id: Optional[int] = None,
 ) -> str:
     recipient = db.scalar(select(User).where(User.id == recipient_id))
     if recipient is None:
         raise HTTPException(status_code=404, detail="Recipient account was not found.")
     if recipient.id == sender.id:
         raise HTTPException(status_code=400, detail="You cannot send money to yourself.")
-    return _create_pending_confirmation(db, sender.id, recipient.id, amount)
+    return _create_pending_confirmation(
+        db,
+        sender.id,
+        recipient.id,
+        amount,
+        payment_request_id,
+    )
 
 
 def get_current_user(
@@ -535,32 +592,59 @@ def health(db: Session = Depends(get_db)) -> dict:
     return {"status": "ok", "payments": "simulated"}
 
 
+
 @app.post("/register", status_code=201)
 def register_user(data: RegisterRequest, db: Session = Depends(get_db)) -> dict:
     name = data.name.strip()
-    if not name:
-        raise HTTPException(status_code=422, detail="Name cannot be empty.")
 
-    user = User(name=name, phone=data.phone, pin_hash=_pin_hash(data.pin))
-    try:
-        with db.begin():
-            db.add(user)
-            db.flush()
-            db.add(Wallet(user_id=user.id, balance=Decimal("5000.00")))
-    except IntegrityError as error:
+    if not name:
         raise HTTPException(
-            status_code=409, detail="That phone number is already registered."
+            status_code=422,
+            detail="Name cannot be empty."
+        )
+
+    user = User(
+        name=name,
+        phone=data.phone,
+        pin_hash=_pin_hash(data.pin)
+    )
+
+    try:
+        db.add(user)
+        db.flush()
+
+        wallet = Wallet(
+            user_id=user.id,
+            balance=Decimal("5000.00")
+        )
+
+        db.add(wallet)
+
+        session_token = _create_session_authorization(db, user.id)
+
+        db.commit()
+        db.refresh(user)
+
+        return {
+            "message": "Registration successful.",
+            "user_id": user.id,
+            "name": user.name,
+            "phone": user.phone,
+            "balance": 5000.0,
+            "voice_registered": False,
+            "session_token": session_token
+        }
+
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="That phone number is already registered."
         ) from error
-    session_token = _create_session_authorization(db, user.id)
-    db.commit()
-    return {
-        "message": "Registration successful.",
-        "user_id": user.id,
-        "name": user.name,
-        "balance": 5000.0,
-        "voice_registered": False,
-        "session_token": session_token,
-    }
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 @app.post("/login")
@@ -615,6 +699,7 @@ def login(
     return {
         "user_id": user.id,
         "name": user.name,
+        "phone": user.phone,
         "balance": float(wallet.balance),
         "voice_registered": bool(user.voice_path),
         "voice_profile_created": voice_profile_created,
@@ -648,6 +733,7 @@ def register_voice(
 @app.post("/verify-voice")
 def check_voice(
     audio: UploadFile = File(...),
+    pin: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
@@ -661,6 +747,19 @@ def check_voice(
         )
     registered_path = _registered_voice_path(user)
     payload = _read_voice_upload(audio)
+    pin_verified = False
+    if pin is not None:
+        payment_attempt_key = _attempt_key("payment", str(user.id))
+        _require_attempt_available(db, payment_attempt_key)
+        if not re.fullmatch(r"[0-9]{4,6}", pin) or not _verify_pin(
+            pin,
+            user.pin_hash,
+        )[0]:
+            db.rollback()
+            _record_failed_attempt(db, payment_attempt_key)
+            raise HTTPException(status_code=401, detail="Incorrect PIN.")
+        _clear_failed_attempts(db, payment_attempt_key)
+        pin_verified = True
     try:
         result = verify_voice(registered_path.read_bytes(), payload)
     except VoiceVerificationUnavailable as error:
@@ -681,12 +780,18 @@ def check_voice(
             token_hash=_token_digest(token),
             user_id=user.id,
             expires_at=expires_at,
+            pin_verified=pin_verified,
         )
     )
     db.commit()
+    message = (
+        "PIN and voice verified. Complete the simulated payment within five minutes."
+        if pin_verified
+        else "Voice verified. Complete payment with your PIN within five minutes."
+    )
     return {
         "verified": True,
-        "message": "Voice verified. Complete payment with your PIN within five minutes.",
+        "message": message,
         "voice_token": token,
     }
 
@@ -748,10 +853,39 @@ def list_beneficiaries(
 
 @app.get("/match-recipient")
 def match_recipient(
-    name: str = Query(min_length=1, max_length=100),
+    name: Optional[str] = Query(default=None, min_length=1, max_length=100),
+    phone: Optional[str] = Query(default=None, min_length=7, max_length=16),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
+    if phone is not None:
+        phone = phone.strip()
+        if name is not None or not PHONE_PATTERN.fullmatch(phone):
+            raise HTTPException(
+                status_code=422,
+                detail="Provide either a recipient name or a valid registered phone number.",
+            )
+        recipient = db.scalar(select(User).where(User.phone == phone))
+        if recipient is None:
+            raise HTTPException(status_code=404, detail="No registered wallet uses that phone number.")
+        if recipient.id == current_user.id:
+            raise HTTPException(status_code=400, detail="You cannot send money to yourself.")
+        return {
+            "matches": [
+                {
+                    "id": recipient.id,
+                    "name": recipient.name,
+                    "phone": recipient.phone,
+                    "upi_id": None,
+                    "recipient_user_id": recipient.id,
+                }
+            ]
+        }
+    if name is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide a recipient name or registered phone number.",
+        )
     people = db.scalars(
         select(Beneficiary).where(Beneficiary.user_id == current_user.id)
     ).all()
@@ -793,11 +927,33 @@ def prepare_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
+    payment_request = None
+    if data.payment_request_id is not None:
+        payment_request = db.scalar(
+            select(IncomingPaymentRequest)
+            .where(IncomingPaymentRequest.id == data.payment_request_id)
+            .with_for_update()
+        )
+        if payment_request is None:
+            raise HTTPException(status_code=404, detail="Payment request was not found.")
+        if payment_request.payer_id != current_user.id:
+            raise HTTPException(status_code=403, detail="This payment request is not addressed to you.")
+        if payment_request.status != "PENDING":
+            raise HTTPException(status_code=409, detail="This payment request is no longer pending.")
+        if (
+            payment_request.requester_id != data.recipient_user_id
+            or payment_request.amount != data.amount.quantize(Decimal("0.01"))
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="The recipient and amount must match the payment request.",
+            )
     confirmation_token = _prepare_payment(
         db,
         current_user,
         data.recipient_user_id,
         data.amount,
+        data.payment_request_id,
     )
     recipient = db.get(User, data.recipient_user_id)
     db.commit()
@@ -940,11 +1096,26 @@ def make_payment(
 ) -> dict:
     now = datetime.now(timezone.utc)
     attempt_key = _attempt_key("payment", str(current_user.id))
-    _require_attempt_available(db, attempt_key)
-    if not _verify_pin(data.pin, current_user.pin_hash)[0]:
-        db.rollback()
-        _record_failed_attempt(db, attempt_key)
-        raise HTTPException(status_code=401, detail="Incorrect PIN.")
+    if data.pin is not None:
+        _require_attempt_available(db, attempt_key)
+        if not _verify_pin(data.pin, current_user.pin_hash)[0]:
+            db.rollback()
+            _record_failed_attempt(db, attempt_key)
+            raise HTTPException(status_code=401, detail="Incorrect PIN.")
+    else:
+        pin_authorization = db.scalar(
+            select(VoiceAuthorization).where(
+                VoiceAuthorization.token_hash == _token_digest(data.voice_token),
+                VoiceAuthorization.user_id == current_user.id,
+                VoiceAuthorization.pin_verified.is_(True),
+            )
+        )
+        if pin_authorization is None:
+            db.rollback()
+            raise HTTPException(
+                status_code=401,
+                detail="Speak your PIN and verify your speaker before authorizing payment.",
+            )
     db.rollback()
 
     amount = data.amount.quantize(Decimal("0.01"))
@@ -1029,6 +1200,31 @@ def make_payment(
                         detail="You cannot send money to yourself.",
                     )
 
+                payment_request = None
+                if confirmation.payment_request_id is not None:
+                    payment_request = db.scalar(
+                        select(IncomingPaymentRequest)
+                        .where(
+                            IncomingPaymentRequest.id == confirmation.payment_request_id
+                        )
+                        .with_for_update()
+                    )
+                    if payment_request is None:
+                        raise HTTPException(
+                            status_code=404,
+                            detail="Payment request was not found.",
+                        )
+                    if (
+                        payment_request.payer_id != current_user.id
+                        or payment_request.requester_id != recipient.id
+                        or payment_request.amount != amount
+                        or payment_request.status != "PENDING"
+                    ):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="This payment request is no longer payable.",
+                        )
+
                 authorization = db.scalar(
                     select(VoiceAuthorization)
                     .where(
@@ -1048,6 +1244,11 @@ def make_payment(
                     raise HTTPException(
                         status_code=401,
                         detail="Voice verification expired.",
+                    )
+                if not authorization.pin_verified and data.pin is None:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Verify your PIN before authorizing this payment.",
                     )
 
                 wallets = db.scalars(
@@ -1097,6 +1298,10 @@ def make_payment(
                     )
                     db.add(transaction)
                     db.flush()
+                    if payment_request is not None:
+                        payment_request.status = "COMPLETED"
+                        payment_request.completed_at = now
+                        payment_request.transaction_id = transaction.id
                     existing_response = _transaction_result(
                         db,
                         transaction,
@@ -1171,12 +1376,16 @@ def transaction_history(
     }
     users = db.scalars(select(User).where(User.id.in_(user_ids))).all()
     names = {user.id: user.name for user in users}
+    phones = {user.id: user.phone for user in users}
     return {
         "transactions": [
             {
                 "id": item.id,
+                "transaction_id": item.id,
                 "sender_name": names.get(item.sender_id, "Unknown user"),
+                "sender_phone": phones.get(item.sender_id),
                 "receiver_name": names.get(item.receiver_id, item.recipient),
+                "receiver_phone": phones.get(item.receiver_id),
                 "recipient": item.recipient,
                 "amount": float(item.amount),
                 "status": item.status,
@@ -1188,4 +1397,88 @@ def transaction_history(
             }
             for item in transactions
         ]
+    }
+
+
+@app.post("/payment-requests", status_code=201)
+def create_payment_request(
+    data: CreatePaymentRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    payer = db.scalar(select(User).where(User.phone == data.payer_phone))
+    if payer is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No registered wallet uses that phone number.",
+        )
+    if payer.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You cannot request money from yourself.")
+    payment_request = IncomingPaymentRequest(
+        requester_id=current_user.id,
+        payer_id=payer.id,
+        amount=data.amount.quantize(Decimal("0.01")),
+    )
+    db.add(payment_request)
+    db.commit()
+    db.refresh(payment_request)
+    return {
+        "payment_request": _payment_request_response(
+            db,
+            payment_request,
+            current_user.id,
+        )
+    }
+
+
+@app.get("/payment-requests")
+def list_payment_requests(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    requests = db.scalars(
+        select(IncomingPaymentRequest)
+        .where(
+            or_(
+                IncomingPaymentRequest.requester_id == current_user.id,
+                IncomingPaymentRequest.payer_id == current_user.id,
+            )
+        )
+        .order_by(
+            IncomingPaymentRequest.created_at.desc(),
+            IncomingPaymentRequest.id.desc(),
+        )
+        .limit(50)
+    ).all()
+    return {
+        "payment_requests": [
+            _payment_request_response(db, item, current_user.id)
+            for item in requests
+        ]
+    }
+
+
+def _payment_request_response(
+    db: Session,
+    payment_request: IncomingPaymentRequest,
+    current_user_id: int,
+) -> dict:
+    requester = _get_user(db, payment_request.requester_id)
+    payer = _get_user(db, payment_request.payer_id)
+    return {
+        "id": payment_request.id,
+        "requester_id": requester.id,
+        "requester_name": requester.name,
+        "requester_phone": requester.phone,
+        "payer_id": payer.id,
+        "payer_name": payer.name,
+        "payer_phone": payer.phone,
+        "amount": float(payment_request.amount),
+        "status": payment_request.status,
+        "role": "incoming" if payment_request.payer_id == current_user_id else "outgoing",
+        "created_at": payment_request.created_at.isoformat(),
+        "completed_at": payment_request.completed_at.isoformat()
+        if payment_request.completed_at
+        else None,
+        "transaction_id": payment_request.transaction_id,
     }

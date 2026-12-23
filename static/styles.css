@@ -804,6 +804,7 @@ main {
 .has-session .auth-screen,
 .has-session .help-screen,
 .has-session [data-screen="send-money"],
+.has-session [data-screen="receive-money"],
 .has-session [data-screen="recipient-selection"],
 .has-session [data-screen="payment-confirmation"],
 .has-session [data-screen="payment-success"],
@@ -1142,6 +1143,18 @@ select:focus {
   flex-wrap: wrap;
   gap: .35rem 1rem;
   margin-top: .55rem;
+}
+
+.dashboard-payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-top: .5rem;
+}
+
+.dashboard-payment-actions .button {
+  min-width: 0;
+  padding-inline: .9rem;
 }
 
 .dashboard-auth-link {
@@ -1556,7 +1569,7 @@ select:focus {
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: .7rem;
 }
 
@@ -1695,6 +1708,57 @@ select:focus {
   border: 1px solid var(--border);
   border-radius: .6rem;
   background: var(--surface-secondary);
+}
+
+.wallet-identity {
+  display: grid;
+  gap: .85rem;
+  margin: 0;
+}
+
+.wallet-identity > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, .45fr) minmax(0, 1fr);
+  gap: .75rem;
+}
+
+.wallet-identity dt {
+  color: var(--text-secondary);
+  font-weight: 650;
+}
+
+.wallet-identity dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.payment-request-list {
+  display: grid;
+  gap: .75rem;
+  margin-top: 1rem;
+}
+
+.payment-request-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: var(--surface-secondary);
+}
+
+.payment-request-card h3 {
+  margin-bottom: .35rem;
+  font-size: 1.1rem;
+}
+
+.payment-request-card p {
+  margin-bottom: .35rem;
+  overflow-wrap: anywhere;
+}
+
+.payment-request-card .button {
+  margin-top: .5rem;
 }
 
 .transaction-item p {
@@ -2061,7 +2125,7 @@ footer p {
   }
 
   .quick-actions {
-    grid-template-rows: repeat(3, minmax(82px, auto));
+    grid-template-rows: repeat(4, minmax(82px, auto));
   }
 
   .microphone-stage .voice-indicator {

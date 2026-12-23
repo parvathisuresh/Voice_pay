@@ -100,7 +100,7 @@
                 <svg class="landing-voice-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8" /></svg>
                 <span data-voice-label>Start Voice Assistance</span>
               </button>
-              <p id="welcome-voice-help" class="muted">Say “Create wallet”, “Sign in”, or “Help”.</p>
+              <p id="welcome-voice-help" class="muted">Say “Create wallet”, “Sign in”, or “Help”. While Voice Assistance is active, you can also say “Repeat”, “Go back”, or “Cancel”.</p>
               <div class="landing-voice-utilities">
                 <button id="repeat" type="button">Repeat</button>
                 <button id="cancel-voice" type="button">Cancel</button>
@@ -227,12 +227,12 @@
         <div class="screen-heading">
           <p class="eyebrow">SPEAKER VERIFICATION</p>
           <h1 id="speaker-title">A voice that is <span>yours.</span></h1>
-          <p id="voice-state" class="muted">Record a short voice sample in a quiet place. Your sample is encrypted on this prototype server.</p>
+          <p id="voice-state" class="muted" role="status" aria-live="polite">Record a short voice sample in a quiet place. Your sample is encrypted on this prototype server.</p>
         </div>
         <div class="form-card">
           <div class="privacy-symbol" aria-hidden="true">〰</div>
-          <p class="muted">Say the phrase VoicePay gives you. Your PIN is never part of this recording. Basic speaker matching is not liveness or synthetic-voice detection.</p>
-          <button id="enroll-voice" class="button button-primary full-width" type="button">Record my voice sample</button>
+          <p id="speaker-guidance" class="muted">VoicePay will speak a two-word phrase. You can say “Repeat”, “Speak slowly”, or “Help” as often as needed. Say “Ready to record” and then repeat only the two words when recording starts. Your PIN is never part of this recording. Basic speaker matching is not liveness or synthetic-voice detection.</p>
+          <button id="enroll-voice" class="button button-primary full-width" type="button" aria-describedby="speaker-guidance">Record my voice sample</button>
           <button class="button button-outline full-width" type="button" data-screen-target="dashboard" data-auth-only>Back to wallet</button>
           <p id="speaker-status" class="voice-indicator" role="status" aria-live="polite"></p>
         </div>
@@ -245,9 +245,14 @@
               <div class="dashboard-hero-copy">
                 <h1 id="dashboard-title">Your Money,<br><span>Your Voice.</span></h1>
                 <p>A secure and accessible payment system for everyone.</p>
-                <button class="button button-primary start-payment-button" type="button" data-screen-target="send-money">
-                  Start Payment <span aria-hidden="true">›</span>
-                </button>
+                <div class="dashboard-payment-actions" aria-label="Payment options">
+                  <button class="button button-primary start-payment-button" type="button" data-screen-target="send-money">
+                    Send Money <span aria-hidden="true">›</span>
+                  </button>
+                  <button class="button button-outline" type="button" data-screen-target="receive-money">
+                    Receive Money <span aria-hidden="true">›</span>
+                  </button>
+                </div>
                 <div class="dashboard-auth-actions" data-guest-only>
                   <button class="dashboard-auth-link" type="button" data-screen-target="register">Create a wallet</button>
                   <button class="dashboard-auth-link" type="button" data-screen-target="login">Sign in</button>
@@ -308,7 +313,7 @@
                   <span class="sr-only">Tap to speak</span>
                 </button>
                 <h2 id="dashboard-voice-title">Tap to Speak</h2>
-                <p id="dashboard-voice-help">Say “Send money” or “Check balance”</p>
+                <p id="dashboard-voice-help">Say “Send money”, “Receive money”, “Request money”, “View history”, “Help”, or “Go back”</p>
                 <p id="dashboard-voice-status" class="voice-indicator" role="status" aria-live="polite" aria-atomic="true">Ready to listen. Tap the microphone and say a command.</p>
               </div>
               <div class="voice-utilities">
@@ -321,6 +326,11 @@
               <button class="quick-action-card" type="button" data-screen-target="send-money">
                 <span class="quick-action-icon send-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m27 5-9 22-5-9-9-4z" /><path d="m13 18 8-8" /></svg></span>
                 <span class="quick-action-copy"><strong>Send Money</strong><span>Transfer easily using voice</span></span>
+                <span class="quick-action-arrow" aria-hidden="true">›</span>
+              </button>
+              <button class="quick-action-card" type="button" data-screen-target="receive-money">
+                <span class="quick-action-icon receive-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4v17m-7-7 7 7 7-7" /><path d="M5 23v4h22v-4" /></svg></span>
+                <span class="quick-action-copy"><strong>Receive Money</strong><span>Request from a registered wallet</span></span>
                 <span class="quick-action-arrow" aria-hidden="true">›</span>
               </button>
               <button id="quick-check-balance" class="quick-action-card" type="button">
@@ -357,9 +367,51 @@
         </div>
       </section>
 
+      <section id="receive-money-screen" class="screen app-screen" data-screen="receive-money" aria-labelledby="receive-title" hidden>
+        <button class="back-link" type="button" data-screen-target="dashboard">Back to wallet</button>
+        <div class="screen-heading">
+          <p class="eyebrow">SIMULATED WALLET · RECEIVE</p>
+          <h1 id="receive-title">Receive <span>money.</span></h1>
+          <p class="muted">Create a request for a registered wallet. It stays pending until that person confirms and completes a simulated transfer.</p>
+        </div>
+        <section class="form-card" aria-labelledby="receive-profile-title">
+          <h2 id="receive-profile-title">Your registered wallet</h2>
+          <dl class="wallet-identity">
+            <div><dt>Account name</dt><dd id="receive-account-name"></dd></div>
+            <div><dt>Registered phone</dt><dd id="receive-account-phone"></dd></div>
+          </dl>
+        </section>
+        <form id="payment-request-form" class="form-card stack">
+          <h2>Request a payment</h2>
+          <p class="muted">Enter the registered phone number of the person who will pay, then the amount.</p>
+          <label for="request-payer-phone">Request money from registered phone</label>
+          <input id="request-payer-phone" name="payer_phone" type="tel" autocomplete="tel" inputmode="tel" minlength="7" maxlength="16" required>
+          <label for="request-amount">Amount in rupees</label>
+          <input id="request-amount" name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputmode="decimal" required>
+          <button class="button button-primary full-width" type="submit">Create simulated payment request</button>
+        </form>
+        <section class="form-card" aria-labelledby="payment-requests-title">
+          <div class="section-heading">
+            <h2 id="payment-requests-title">Pending and completed requests</h2>
+            <button id="refresh-payment-requests" class="button button-outline" type="button">Refresh requests</button>
+          </div>
+          <p class="muted">Incoming requests can be paid after recipient, amount, PIN, and voice verification. Your own requests update when a payment completes.</p>
+          <div id="payment-request-list" class="payment-request-list" aria-live="polite">
+            <p class="muted">Loading payment requests…</p>
+          </div>
+        </section>
+      </section>
+
       <section id="send-money-screen" class="screen app-screen" data-screen="send-money" aria-labelledby="send-title" hidden>
         <button class="back-link" type="button" data-screen-target="dashboard">Back to wallet</button>
-        <div class="screen-heading"><p class="eyebrow">SEND MONEY · STEP 1</p><h1 id="send-title">Set your <span>amount.</span></h1><p class="muted">Choose an amount first, then select a saved recipient. You will review every detail before confirming.</p></div>
+        <div class="screen-heading"><p class="eyebrow">SEND MONEY · STEP 1</p><h1 id="send-title">Set your <span>payment.</span></h1><p class="muted">Find a registered recipient by phone or select a saved recipient, then enter an amount. You will review every detail before confirming.</p></div>
+        <section class="form-card">
+          <h2>Find a registered recipient</h2>
+          <label for="recipient-phone">Recipient's registered phone number</label>
+          <input id="recipient-phone" type="tel" autocomplete="tel" inputmode="tel" minlength="7" maxlength="16">
+          <button id="lookup-recipient" class="button button-outline full-width" type="button">Find recipient and read their name</button>
+          <p id="recipient-lookup-result" class="muted" role="status" aria-live="polite"></p>
+        </section>
         <section class="form-card">
           <label for="amount">Amount in rupees</label>
           <input id="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputmode="decimal" placeholder="0.00" required>
@@ -388,7 +440,7 @@
 
       <section id="confirmation-screen" class="screen app-screen" data-screen="payment-confirmation" aria-labelledby="confirmation-title" hidden>
         <button class="back-link" type="button" data-screen-target="send-money">Back to payment details</button>
-        <div class="screen-heading"><p class="eyebrow">RECIPIENT CONFIRMATION · STEP 2</p><h1 id="confirmation-title">Check the <span>details.</span></h1><p class="muted">No payment happens until you confirm the recipient and amount, speak your PIN, verify your voice, and submit.</p></div>
+        <div class="screen-heading"><p class="eyebrow">RECIPIENT CONFIRMATION · STEP 2</p><h1 id="confirmation-title">Check the <span>details.</span></h1><p class="muted">No payment happens until you confirm the recipient and amount aloud, speak your PIN, verify your voice, and submit.</p></div>
         <div id="payment-review" class="review-card">
           <h2>Please check these details carefully</h2>
           <p>Recipient: <strong id="review-recipient"></strong></p><p>Amount: <strong id="review-amount"></strong></p>
@@ -435,8 +487,8 @@
         <div class="screen-heading"><p class="eyebrow">VOICEPAY HELP</p><h1 id="help-title">Your voice journey, <span>made simple.</span></h1><p class="muted">VoicePay is a simulated wallet. It never sends real money.</p></div>
         <div class="form-card help-card">
           <h2>Use Voice Assistance</h2>
-          <p class="muted">Choose Start Voice Assistance and say “Create wallet” or “Sign in.” In your wallet, say “Send money,” “Check balance,” “Transaction history,” or “Help.” Say “Cancel” at any voice prompt to stop.</p>
-          <p class="muted">To make a payment, select a saved recipient, review the amount, speak your PIN privately, verify your speaker, and confirm the simulated payment. VoicePay never reads your PIN aloud.</p>
+          <p class="muted">Choose Start Voice Assistance and say “Create wallet” or “Sign in.” While assistance is active, say “Go to dashboard,” “Send money,” “Receive money,” “View history,” “Go back,” “Help,” “Repeat,” or “Cancel.” For a request, say “Request money.”</p>
+          <p class="muted">To make a payment, say a saved recipient's name or registered phone number and the amount. VoicePay reads the details back and asks you to confirm before continuing. Then speak your PIN privately and complete speaker verification. A voice-guided payment is made only after your confirmation, PIN, and speaker verification. VoicePay never reads or records your PIN.</p>
           <button id="read-help" class="button button-primary" type="button">Read these instructions aloud</button>
           <button class="button button-outline" type="button" data-screen-target="welcome">Return to welcome</button>
         </div>

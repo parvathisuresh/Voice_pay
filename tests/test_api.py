@@ -85,11 +85,13 @@ class VoicePayApiTests(unittest.TestCase):
                 files={"audio": ("sample.wav", wav_sample(), "audio/wav")},
             )
 
-    def verify_voice(self, session_token):
+    def verify_voice(self, session_token, pin=None):
+        data = {"pin": pin} if pin is not None else None
         with patch("main.verify_voice", return_value={"verified": True, "score": 0.9}):
             response = self.client.post(
                 "/verify-voice",
                 headers=self.auth_headers(session_token),
+                data=data,
                 files={"audio": ("sample.wav", wav_sample(), "audio/wav")},
             )
         self.assertEqual(response.status_code, 200, response.text)
@@ -104,14 +106,23 @@ class VoicePayApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["beneficiary"]
 
-    def prepare_payment(self, session_token, recipient_user_id, amount):
+    def prepare_payment(
+        self,
+        session_token,
+        recipient_user_id,
+        amount,
+        payment_request_id=None,
+    ):
+        payload = {
+            "recipient_user_id": recipient_user_id,
+            "amount": str(amount),
+        }
+        if payment_request_id is not None:
+            payload["payment_request_id"] = payment_request_id
         response = self.client.post(
             "/prepare-payment",
             headers=self.auth_headers(session_token),
-            json={
-                "recipient_user_id": recipient_user_id,
-                "amount": str(amount),
-            },
+            json=payload,
         )
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["confirmation_token"]
@@ -146,7 +157,7 @@ class VoicePayApiTests(unittest.TestCase):
             headers=self.auth_headers(session_token),
             json={
                 "amount": str(amount),
-                "pin": pin,
+                **({"pin": pin} if pin is not None else {}),
                 "voice_token": voice_token,
                 "confirmation_token": confirmation_token,
                 "idempotency_key": idempotency_key,
@@ -330,6 +341,131 @@ class VoicePayApiTests(unittest.TestCase):
         self.assertEqual(sender_history.json()["transactions"][0]["transaction_type"], "outgoing")
         self.assertEqual(receiver_history.json()["transactions"][0]["transaction_type"], "incoming")
         self.assertEqual(receiver_history.json()["transactions"][0]["sender_name"], "Asha")
+
+    def test_phone_lookup_and_payment_request_lifecycle(self):
+        requester = self.create_user(
+            name="Maya",
+            phone="+919876543211",
+        )
+        payer = self.create_user(
+            name="Asha",
+            phone="+919876543210",
+        )
+
+        unauthenticated = self.client.get("/payment-requests")
+        self.assertEqual(unauthenticated.status_code, 401)
+
+        lookup = self.client.get(
+            "/match-recipient",
+            headers=self.auth_headers(payer["session_token"]),
+            params={"phone": requester["phone"]},
+        )
+        self.assertEqual(lookup.status_code, 200, lookup.text)
+        self.assertEqual(lookup.json()["matches"][0]["name"], requester["name"])
+        self.assertEqual(
+            lookup.json()["matches"][0]["recipient_user_id"],
+            requester["user_id"],
+        )
+
+        created = self.client.post(
+            "/payment-requests",
+            headers=self.auth_headers(requester["session_token"]),
+            json={"payer_phone": payer["phone"], "amount": "125.50"},
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        request_id = created.json()["payment_request"]["id"]
+        self.assertEqual(created.json()["payment_request"]["status"], "PENDING")
+
+        requester_requests = self.client.get(
+            "/payment-requests",
+            headers=self.auth_headers(requester["session_token"]),
+        ).json()["payment_requests"]
+        payer_requests = self.client.get(
+            "/payment-requests",
+            headers=self.auth_headers(payer["session_token"]),
+        ).json()["payment_requests"]
+        self.assertEqual(requester_requests[0]["role"], "outgoing")
+        self.assertEqual(payer_requests[0]["role"], "incoming")
+        self.assertEqual(payer_requests[0]["requester_phone"], requester["phone"])
+
+        wrong_payer = self.client.post(
+            "/prepare-payment",
+            headers=self.auth_headers(requester["session_token"]),
+            json={
+                "recipient_user_id": payer["user_id"],
+                "amount": "125.50",
+                "payment_request_id": request_id,
+            },
+        )
+        self.assertEqual(wrong_payer.status_code, 403)
+
+        wrong_amount = self.client.post(
+            "/prepare-payment",
+            headers=self.auth_headers(payer["session_token"]),
+            json={
+                "recipient_user_id": requester["user_id"],
+                "amount": "125",
+                "payment_request_id": request_id,
+            },
+        )
+        self.assertEqual(wrong_amount.status_code, 400)
+
+        confirmation = self.prepare_payment(
+            payer["session_token"],
+            requester["user_id"],
+            "125.50",
+            request_id,
+        )
+        self.confirm_payment(payer["session_token"], confirmation)
+        self.enroll_voice(payer["session_token"])
+        voice_token_without_pin = self.verify_voice(payer["session_token"])
+        missing_pin = self.execute_payment(
+            payer["session_token"],
+            confirmation,
+            voice_token_without_pin,
+            "125.50",
+            f"idem-{uuid4().hex}",
+            pin=None,
+        )
+        self.assertEqual(missing_pin.status_code, 401)
+
+        voice_token = self.verify_voice(payer["session_token"], pin="1234")
+        success = self.execute_payment(
+            payer["session_token"],
+            confirmation,
+            voice_token,
+            "125.50",
+            f"idem-{uuid4().hex}",
+            pin=None,
+        )
+        self.assertEqual(success.status_code, 200, success.text)
+        self.assertTrue(success.json()["transaction_id"])
+
+        completed = self.client.get(
+            "/payment-requests",
+            headers=self.auth_headers(requester["session_token"]),
+        ).json()["payment_requests"][0]
+        self.assertEqual(completed["status"], "COMPLETED")
+        self.assertEqual(completed["transaction_id"], success.json()["transaction_id"])
+
+        history = self.client.get(
+            "/transactions",
+            headers=self.auth_headers(requester["session_token"]),
+        ).json()["transactions"][0]
+        self.assertEqual(history["transaction_id"], success.json()["transaction_id"])
+        self.assertEqual(history["sender_phone"], payer["phone"])
+        self.assertEqual(history["receiver_phone"], requester["phone"])
+
+        already_paid = self.client.post(
+            "/prepare-payment",
+            headers=self.auth_headers(payer["session_token"]),
+            json={
+                "recipient_user_id": requester["user_id"],
+                "amount": "125.50",
+                "payment_request_id": request_id,
+            },
+        )
+        self.assertEqual(already_paid.status_code, 409)
 
     def test_insufficient_funds_records_failed_transaction(self):
         sender = self.create_user()
