@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+python-multipart
+python-dotenv
+torch
+torchaudio
+speechbrain
+cryptography>=41
+scikit-learn>=1.4,<1.7

@@ -1,0 +1,29 @@
+# Python
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+
+# Secrets
+**/.env
+**/env
+
+# Voice recordings and generated data
+**/voice_data/*
+**/*.wav
+**/*.mp3
+
+# Local databases
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+
+# Flutter
+**/.dart_tool/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# IDE
+**/.idea/
+**/*.iml
